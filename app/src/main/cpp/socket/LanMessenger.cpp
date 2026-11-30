@@ -295,7 +295,7 @@ void LanMessenger::announceOnce()
             m_discovery.sendTo(ip.c_str(), m_discoveryPort.load(), payload.data(), payload.size());
         }
     }
-    // 可选的组播/单播发现地址（如 224.224.224.224）：广播被部分网络过滤时，
+    // 组播/单播发现地址（默认 239.255.88.2，与 Mac 端一致）：广播被部分网络过滤时，
     // 走组播或手动指定地址能绕过；空或就是广播地址时不重复发
     std::string extraAddr;
     {

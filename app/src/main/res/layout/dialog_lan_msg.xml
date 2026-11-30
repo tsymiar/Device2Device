@@ -111,7 +111,7 @@
             android:textSize="12sp" />
     </LinearLayout>
 
-    <!-- 发现设置：地址（可空=广播；可填 224.224.224.224 组播或单播）+ 端口（默认 39000） -->
+    <!-- 发现设置：地址（可空=广播；默认 239.255.88.2 组播，可填组播或单播）+ 端口（默认 39001） -->
     <LinearLayout
         android:id="@+id/row_lan_discovery"
         android:layout_width="match_parent"

@@ -1269,7 +1269,7 @@ JNIEXPORT void JNICALL CPP_FUNC_NETWORK(stopLanMessenger)(JNIEnv*, jclass)
 JNIEXPORT void JNICALL CPP_FUNC_NETWORK(setLanDiscoveryPort)(JNIEnv*, jclass, jint port)
 {
     std::lock_guard<std::mutex> lock(g_lanMutex);
-    // 发现与收发各占一个端口：收发是 39001 的 KCP 会话，发现是 39000 的广播，
+    // 发现与收发各占一个端口：收发是 39000 的 KCP 会话，发现是 39001 的广播，
     // 两者互不相干，改发现端口不会动到收发
     LanMessenger::instance().setDiscoveryPort(port);
 }

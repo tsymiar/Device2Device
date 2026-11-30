@@ -117,14 +117,14 @@ public class LanMsgDialog extends Dialog {
     private boolean mStarted = false;
     /** 这次停是"退到后台超时"自动停的；回到前台据此恢复，用户自己点的「停止」不该被拉起来 */
     private boolean mAutoStopped = false;
-    private int mPort = 39001;
-    /** 发现广播地址/端口（与收发 KCP 端口 39001 分开；默认广播 255.255.255.255 + 端口 39000） */
+    private int mPort = 39000;
+    /** 发现广播地址/端口（与收发 KCP 端口 39000 分开；默认组播 239.255.88.2 + 端口 39001） */
     private EditText etDiscoveryAddr;
     private EditText etDiscoveryPort;
     /** 启动后折叠的两行配置：本机身份 / 发现设置（启动后这几个字段都被锁定） */
     private View rowIdentity;
     private View rowDiscovery;
-    private int mDiscoveryPort = 39000;
+    private int mDiscoveryPort = 39001;
     /** 消息区最多保留的条数，长聊也不会把内存撑大 */
     private static final int MAX_CHAT_LINES = 300;
 
@@ -485,7 +485,8 @@ public class LanMsgDialog extends Dialog {
             name = getContext().getString(R.string.lan_msg_default_name);
         }
         // 发现在 start 之前设到单例上（start 里才会真正 open 发现 socket）：
-        // 地址空 = 走广播；填 224.224.224.224 等组播/单播地址则额外发一份并加入组播组
+        // 地址空 = 走广播（native 侧把空串映射回 255.255.255.255）；填组播/单播地址
+        // 则额外发一份并加入组播组。必须显式设一次：默认值已是组播，清空输入框要能回到广播
         String discAddr = etDiscoveryAddr != null && etDiscoveryAddr.getText() != null
                 ? etDiscoveryAddr.getText().toString().trim() : "";
         int discPort = readDiscoveryPort();
@@ -493,9 +494,7 @@ public class LanMsgDialog extends Dialog {
             mDiscoveryPort = discPort;
             NetworkWrapper.setLanDiscoveryPort(discPort);
         }
-        if (!discAddr.isEmpty()) {
-            NetworkWrapper.setLanDiscoveryAddress(discAddr);
-        }
+        NetworkWrapper.setLanDiscoveryAddress(discAddr);
         acquireMulticastLock();
         int ret = NetworkWrapper.startLanMessenger(name, Utils.getLocalWifiIp(getContext()), port);
         if (ret < 0) {

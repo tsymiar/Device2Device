@@ -12,12 +12,11 @@
 #include "UdpSocket.h"
 #include "KcpSocket.h"
 
-/** UDP broadcast port for discovery: one process per machine on the LAN, and a fixed port is
-    what lets them find each other */
-#define LAN_DISCOVERY_PORT 39000
+/** Fixed discovery port so peers on the same LAN can find each other */
+#define LAN_DISCOVERY_PORT 39001
 /** Default text-message port (the caller may override it): both the UDP port this machine's
     KCP socket binds and the target port used on the peer */
-#define LAN_CHAT_PORT 39001
+#define LAN_CHAT_PORT 39000
 /**
  * 多久没收到某台设备的广播就判它离线。
  *
@@ -109,10 +108,10 @@ struct LanFragment {
 /**
  * LAN text messaging: discovery plus send/receive. One instance is both client and server.
  *
- * Discovery: periodic UDP broadcast (to 255.255.255.255 and to the broadcast address of this
- *            machine's /24). Hearing someone else announce adds it to the peer table, and a
- *            peer that stops announcing is dropped on timeout. Table changes go back to the
- *            caller as LAN_PEER events.
+ * Discovery: periodic UDP announcement (multicast 239.255.88.2 by default, plus
+ *            global 255.255.255.255 and the /24 broadcast as fallback). Hearing someone else
+ *            announce adds it to the peer table, and a peer that stops announcing is dropped
+ *            on timeout. Table changes go back to the caller as LAN_PEER events.
  * Messaging: KCP over UDP, one socket playing both roles.
  *            The socket binds 0.0.0.0:port, so any machine on the LAN can reach it, and it
  *            keeps one ikcp session per peer address — a session is created on demand, so
@@ -142,8 +141,9 @@ public:
      * 那个因端口被占而失败。只影响本机：发现靠双方用同一个端口喊话，对端仍须用默认值。
      */
     void setDiscoveryPort(int port);
-    /** 发现广播目标地址：默认 255.255.255.255（广播）。填 224.224.224.224 等组播地址，
-     *  或任意单播地址，announce 会额外发一份过去；组播地址还会让发现 socket 加入该组以接收 */
+    /** 发现广播目标地址：默认 239.255.88.2（组播，与 Mac 端一致）。填空串回落为
+     *  255.255.255.255（广播）；填组播地址会让发现 socket 加入该组以接收，announce
+     *  会额外发一份过去；单播地址同样只额外发一份 */
     void setDiscoveryAddress(const std::string& addr);
     /** Announce once more right away and re-push the whole peer table (the Java side clears
         first, then adds entries one by one) */
@@ -237,7 +237,7 @@ private:
     std::atomic<int> m_discoveryPort{ LAN_DISCOVERY_PORT };
     /** 发现广播目标地址；由 m_configMutex 保护，避免与 announce 线程同时读写 string */
     mutable std::mutex m_configMutex;
-    std::string m_discoveryAddress{ "255.255.255.255" };
+    std::string m_discoveryAddress{ "239.255.88.2" };
 
     /** UDP socket used for discovery: announcing and receiving, reusing UdpSocket */
     UdpSocket m_discovery;

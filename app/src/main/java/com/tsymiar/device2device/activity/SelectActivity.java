@@ -894,7 +894,7 @@ public class SelectActivity extends AppCompatActivity implements EventHandle,
         handler.removeCallbacksAndMessages(null);
         handler.removeCallbacks(mLanIdleStop);
         // dismiss() 已经不停监听了（关对话框后还要继续收消息），所以退出页面得在这里
-        // 显式收掉：不然 39001 端口和那几个 native 线程会一直挂在后台
+        // 显式收掉：不然 39000 端口和那几个 native 线程会一直挂在后台
         if (mLanMsgDialog != null) {
             mLanMsgDialog.shutdown();
             mLanMsgDialog.dismiss();
@@ -915,15 +915,15 @@ public class SelectActivity extends AppCompatActivity implements EventHandle,
             mKcpClientStart = false;
         }
         // HTTP 文件服务由前台服务托管：退出页面不停止，后台继续运行
-        // 本页自己拉起的设备发现要在这里收掉：不然 39001 端口和那几个 native 线程会一直挂在后台
+        // 本页自己拉起的设备发现要在这里收掉：不然 39000 端口和那几个 native 线程会一直挂在后台
         stopDiscovery();
         super.onDestroy();
     }
 
     /** 局域网消息默认端口，与 LanMsgDialog 一致，发现机制复用同一套 */
-    private static final int LAN_DISCOVER_PORT = 39001;
-    /** 发现广播自己的端口（默认 39000，与收发的 39001 分开，可单独改） */
-    private static final int DISCOVERY_PORT = 39000;
+    private static final int LAN_DISCOVER_PORT = 39000;
+    /** 发现广播自己的端口（默认 39001，与收发的 39000 分开，可单独改） */
+    private static final int DISCOVERY_PORT = 39001;
 
     /** 按当前选项启动发现 */
     private void startDiscovery() {

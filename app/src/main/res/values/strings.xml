@@ -279,11 +279,11 @@
     <string name="lan_msg">📡 LAN Messenger</string>
     <string name="lan_msg_name_hint">本机名</string>
     <string name="lan_msg_default_name">Android</string>
-    <string name="lan_msg_port">39001</string>
-    <string name="lan_discovery_addr_hint" translatable="false">发现地址(可空/224.224.224.224)</string>
+    <string name="lan_msg_port">39000</string>
+    <string name="lan_discovery_addr_hint" translatable="false">发现地址(可空/239.255.88.2)</string>
     <string name="lan_discovery_port_hint" translatable="false">发现端口</string>
-    <string name="lan_discovery_addr_default" translatable="false">224.224.224.224</string>
-    <string name="lan_discovery_port_default" translatable="false">39000</string>
+    <string name="lan_discovery_addr_default" translatable="false">239.255.88.2</string>
+    <string name="lan_discovery_port_default" translatable="false">39001</string>
     <string name="lan_msg_start">▶ 启动收发</string>
     <string name="lan_msg_stop">⏹ 停止</string>
     <string name="lan_msg_discover">🔍 发现设备</string>
