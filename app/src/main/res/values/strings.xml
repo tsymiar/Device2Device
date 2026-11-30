@@ -210,12 +210,11 @@
     <string name="kcp_self">本机 %1$s:%2$d</string>
     <string name="kcp_listen">KCP 监听 0.0.0.0:%1$d（本机 %2$s）</string>
     <string name="kcp_target_empty">先填对端 IP</string>
-    <string name="group_kcp">KCP</string>
-    <string name="group_discover">group</string>
     <string name="discover_btn">discover</string>
     <string name="discover_end">end</string>
     <string name="discover_empty">未发现设备</string>
     <string name="discover_started">已开始发现：%1$s:%2$d</string>
+    <string name="discover_addr">组播：%1$s:%2$d</string>
     <string name="discover_stopped">已停止发现</string>
     <string name="discover_failed">启动发现失败(%1$d)</string>
     <string name="discover_mode_lan">局域网</string>

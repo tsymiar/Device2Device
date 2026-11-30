@@ -561,6 +561,7 @@ public class SelectActivity extends AppCompatActivity implements EventHandle,
                 if (mode == mDiscoverMode) return;
                 stopDiscoveryQuietly();
                 mDiscoverMode = mode;
+                hideDiscoverAddress();
                 mDiscoverPeers.clear();
                 updateDiscoverList();
                 setTextSafely(R.id.txt_hint, getString(
@@ -952,6 +953,7 @@ public class SelectActivity extends AppCompatActivity implements EventHandle,
         mDiscoverPeers.clear();
         updateDiscoverList();
         NetworkWrapper.refreshLanPeers();
+        showDiscoverAddress(selfIp);
         setTextSafely(R.id.txt_hint, getString(R.string.discover_started,
                 discoveryAddress(selfIp), DISCOVERY_PORT));
     }
@@ -982,6 +984,7 @@ public class SelectActivity extends AppCompatActivity implements EventHandle,
             mDiscoverStarted = false;
         }
         releaseDiscoverLock();
+        hideDiscoverAddress();
         mDiscoverPeers.clear();
         updateDiscoverList();
     }
@@ -1008,6 +1011,7 @@ public class SelectActivity extends AppCompatActivity implements EventHandle,
     }
 
     private void startBtDiscovery() {
+        hideDiscoverAddress();
         BluetoothManager bm = (BluetoothManager) getSystemService(Context.BLUETOOTH_SERVICE);
         mBtAdapter = bm == null ? null : bm.getAdapter();
         if (mBtAdapter == null) {
@@ -1105,6 +1109,19 @@ public class SelectActivity extends AppCompatActivity implements EventHandle,
             }
         }
         return subnet;
+    }
+
+    /** 组播/广播地址单独成行显示，避免被其它 hint 消息覆盖 */
+    private void showDiscoverAddress(String selfIp) {
+        TextView tv = findViewById(R.id.txt_discover_addr);
+        if (tv == null) return;
+        tv.setText(getString(R.string.discover_addr, discoveryAddress(selfIp), DISCOVERY_PORT));
+        tv.setVisibility(View.VISIBLE);
+    }
+
+    private void hideDiscoverAddress() {
+        TextView tv = findViewById(R.id.txt_discover_addr);
+        if (tv != null) tv.setVisibility(View.GONE);
     }
 
     /** 设备发现事件：PCL 清空、PAD|ip|port|device 加入/改名、PDL|ip|port|device 下线。 */
