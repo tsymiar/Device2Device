@@ -73,13 +73,16 @@ public class WaveActivity extends AppCompatActivity {
     private static final int AUDIO_ENCODING = AudioFormat.ENCODING_PCM_16BIT;
     static final int AUDIO_SOURCE = MediaRecorder.AudioSource.MIC;
     private static final String FILE_NAME = "audio";
-    /** 录音保存配置（开关/路径/采样率/声道），退出再进自动恢复 */
+    /** 录音保存配置（开关/路径/采样率/声道/文件格式），退出再进自动恢复 */
     private static final String SAVE_PREFS = "wave_prefs";
     private static final String K_SAVE_ENABLED = "save_enabled";
     private static final String K_SAVE_PATH = "save_path";
     private static final String K_SAVE_TREE = "save_tree";
     private static final String K_SAMPLE_RATE = "sample_rate";
     private static final String K_CHANNELS = "channels";
+    private static final String K_SAVE_FORMAT = "save_format";
+    private static final String SAVE_FMT_WAV = "wav";
+    private static final String SAVE_FMT_PCM = "pcm";
     private static final int[] SAMPLE_RATES = {8000, 16000, 44100, 48000};
 
     private static final int REQUEST_CODE_SPEECH_INPUT = 100;
@@ -119,6 +122,7 @@ public class WaveActivity extends AppCompatActivity {
     private TextView mSavePathText;
     private Spinner mRateSpin;
     private Spinner mChannelSpin;
+    private Spinner mFormatSpin;
     private boolean mPlaying;
     private boolean mSeeking;
     private float mPlaySpeed = 1f;
@@ -212,6 +216,7 @@ public class WaveActivity extends AppCompatActivity {
         mSavePathText = findViewById(R.id.tv_save_path);
         mRateSpin = findViewById(R.id.sp_sample_rate);
         mChannelSpin = findViewById(R.id.sp_channels);
+        mFormatSpin = findViewById(R.id.sp_format);
         setupSaveOptions();
 
         if (mPlayToggleBtn != null) {
@@ -369,6 +374,26 @@ public class WaveActivity extends AppCompatActivity {
                                        int position, long id) {
                 getSharedPreferences(SAVE_PREFS, MODE_PRIVATE).edit()
                         .putInt(K_CHANNELS, position == 1 ? 2 : 1).apply();
+            }
+
+            @Override
+            public void onNothingSelected(android.widget.AdapterView<?> parent) { }
+        });
+
+        // 文件格式：WAV（默认）只留一个 wav；PCM 只留裸流。配置后录音不再同时落两个文件
+        ArrayAdapter<String> formatAdapter = new ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_item,
+                new String[]{getString(R.string.format_wav), getString(R.string.format_pcm)});
+        formatAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        mFormatSpin.setAdapter(formatAdapter);
+        String fmt = sp.getString(K_SAVE_FORMAT, SAVE_FMT_WAV);
+        mFormatSpin.setSelection(SAVE_FMT_PCM.equals(fmt) ? 1 : 0);
+        mFormatSpin.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(android.widget.AdapterView<?> parent, View view,
+                                       int position, long id) {
+                getSharedPreferences(SAVE_PREFS, MODE_PRIVATE).edit()
+                        .putString(K_SAVE_FORMAT, position == 1 ? SAVE_FMT_PCM : SAVE_FMT_WAV).apply();
             }
 
             @Override
@@ -846,12 +871,15 @@ public class WaveActivity extends AppCompatActivity {
                 + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
         mWaveCanvas = new WaveCanvas();
         mWaveCanvas.setBaseLine(mWaveView);
+        // 文件格式：WAV 只留一个 wav（pcm 中转后删除）；PCM 只留裸流
+        boolean saveWav = !SAVE_FMT_PCM.equals(sp.getString(K_SAVE_FORMAT, SAVE_FMT_WAV));
         // bufSize 为字节数，PCM_16BIT 下需转为 short 数量
         mWaveCanvas.startRecording(audioRecord, bufSize / 2, mWaveView, fileName, dataDirectory,
-                msg -> true, saveToFile, sampleRate, channels);
+                msg -> true, saveToFile, sampleRate, channels, saveWav);
         if (saveToFile) {
             Toast.makeText(this, getString(R.string.wave_save_toast,
-                    dataDirectory + fileName + ".wav"), Toast.LENGTH_SHORT).show();
+                    dataDirectory + fileName + (saveWav ? ".wav" : ".pcm")),
+                    Toast.LENGTH_SHORT).show();
         }
         // 实时分贝：WaveCanvas 已经换算成标准声压级（dB SPL），直接交给分贝卡片
         mWaveCanvas.setDecibelListener((db, peak) -> runOnUiThread(() -> {

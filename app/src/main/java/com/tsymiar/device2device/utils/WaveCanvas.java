@@ -85,6 +85,8 @@ public class WaveCanvas {
     private Paint mPaintDbText;
     private String mSavePcmPath;
     private String mSaveWavPath;
+    /** true=只留 wav（pcm 为中转，转完即删）；false=只留裸 pcm，不转 wav */
+    private boolean mSaveWav = true;
     private Paint mCirclePaint;
     private Paint mCenter;
     private Paint mPaintLine;
@@ -104,9 +106,10 @@ public class WaveCanvas {
      */
     public void startRecording(AudioRecord audioRecord, int recBufSize, SurfaceView sfv, String audioName,
                                String path, Callback callback, boolean saveToFile,
-                               int sampleRate, int channels) {
+                               int sampleRate, int channels, boolean saveWav) {
         mSaveToFile = saveToFile;
         mSampleRate = sampleRate > 0 ? sampleRate : 16000;
+        mSaveWav = saveWav;
         mSavePcmPath = path + audioName + ".pcm";
         mSaveWavPath = path + audioName + ".wav";
         if (saveToFile) {
@@ -441,13 +444,18 @@ public class WaveCanvas {
                         e.printStackTrace();
                     }
                 }
-                //将pcm格式转换成wav一个44字节的头信息
-                int ret = MediaWrapper.convertAudioFiles(mSavePcmPath, mSaveWavPath,
-                        mSampleRate, mChannels);
-                Log.i(TAG, "convertAudioFiles ret=" + ret + " wav=" + mSaveWavPath);
-                if (ret != 0) {
-                    // 转换失败时清掉空壳 pcm，避免留下误导性的半成品
-                    new File(mSavePcmPath).delete();
+                if (mSaveWav) {
+                    // WAV 模式：pcm 只是转 wav 的中转，转成后删掉，目录里只留一个文件；
+                    // 转换失败时保留 pcm 兜底（wav 没生成，它是唯一可用数据）
+                    int ret = MediaWrapper.convertAudioFiles(mSavePcmPath, mSaveWavPath,
+                            mSampleRate, mChannels);
+                    Log.i(TAG, "convertAudioFiles ret=" + ret + " wav=" + mSaveWavPath);
+                    if (ret == 0) {
+                        new File(mSavePcmPath).delete();
+                    }
+                } else {
+                    // PCM 模式：裸流即最终文件，不做转换
+                    Log.i(TAG, "save raw pcm " + mSavePcmPath);
                 }
             } catch (Throwable t) {
                 Log.e(TAG, t.toString());
