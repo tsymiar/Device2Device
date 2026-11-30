@@ -6,10 +6,9 @@
 
 # Device2Device
 
-Android app for peer-to-peer communication and multimedia processing — Bluetooth serial, multi-protocol
-networking (incl. a KCP LAN messenger), GPU/media pipelines, a parametric 3D human model, AI chat,
-market quotes with home widgets, a voice-deduction board game, and embedded HTTP / SSH servers.
-UI layer in Java, heavy lifting in C++ via JNI.
+Android P2P toolbox: Bluetooth serial, KCP LAN messenger, GPU/media pipelines, a parametric 3D
+human model, AI chat, market quotes & widgets, a voice-deduction game, and HTTP / SSH servers.
+UI in Java, heavy lifting in C++ via JNI.
 
 ---
 
@@ -66,13 +65,13 @@ app/src/main/
 
 **Networking** — TCP / UDP multicast / KCP reliable UDP, LAN messenger (KCP-over-UDP text & image chat with UDP-broadcast peer discovery), Pub/Sub floating dialogs, chunked file transfer with progress (LAN auto-discovery via UDP `8801` beacons), HTTP file server (FS + SAF, sortable listing, in-page viewer), SSH server on port 2222.
 
-**LAN messenger** — `LanMsgDialog`: one KCP-over-UDP socket bound to `0.0.0.0:<port>` is both client and server — no connect handshake, peers are addressed by IP; periodic UDP-broadcast discovery with timeout eviction; oversized images are fragmented and reassembled on the peer; discovery address / port configurable.
+**LAN messenger** — `LanMsgDialog`: one KCP-over-UDP socket bound to `0.0.0.0:<port>` (default `39001`) is both client and server — no connect handshake, peers are addressed by IP; periodic UDP-broadcast discovery (global + subnet broadcast on port `39000`, unicast reply so both sides pair in one round trip) with 45 s timeout eviction that tolerates Wi-Fi doze; a 3-char wire protocol — `WAN`/`WRP` announce/reply, `WMS` whole message (`WMS|type|id|device|ip|port|selfId|body`), `WFR` fragment; delivery is ACK-verified (up to 3 attempts, 3 s ACK / 15 s image timeout) with id-based dedupe; oversized images are fragmented (32 KB chunks, ≤64 pieces, 30 s reassembly timeout). Native events reach Java as `LAN_PEER` (`PAD`/`PDL`/`PCL`) and `LAN_MESSAGE` (`MLN`/`MST`/`MSI`/`MDV`/`MUD`/`MSF`/`MRT`/`MRI`) — new verbs are appended to the enum tail. Discovery address / port configurable.
 
-**Market quotes** — `MarketActivity` + `KLineView`; keyless feeds from `auto` (smart pick + fallback), `tencent`, `eastmoney`, `gold`/`xau`/`gc`, `crude`/`brent`/`ng`, `usd`, `binance`. Code / name / pinyin picker, candles + MA + indicators (MACD, RSI, KDJ), drag-pan, pinch-zoom, crosshair bubble with the selected bar's cap / turnover / PE (auto-hides after 5 s idle), 15 s refresh.
+**Market quotes** — `MarketActivity` + `KLineView`; keyless feeds from `auto` (smart pick + fallback), `tencent`, `eastmoney`, `gold`/`xau`/`gc`, `crude`/`brent`/`ng`, `usd`, `binance`. Code / name / pinyin picker, candles + MA + indicators (MACD, RSI, KDJ), drag-pan, pinch-zoom, crosshair bubble with the selected bar's cap / turnover / PE (auto-hides after 5 s idle), configurable auto-refresh interval (default: 15 s during trading hours / 2 min when closed).
 
 **SSH client** — JuiceSSH-style terminal on MINA SSHD: bottom-sheet session list (password / private-key auth, pinned host keys), terminal-as-input-line editing with Tab completion, history recall and repeat-on-hold arrows, ANSI day/night themes with pinch-zoom, and background keep-alive via a foreground service.
 
-**Market widgets** — three home-screen widgets bring quotes to the launcher without opening the app. The **quote list** (2×2, resizable) shows several watched symbols at once; rows land one by one as responses arrive, so the widget fills in progressively instead of flashing in all at once. The **quote chart** (2×2, resizable) draws a single symbol's trend as a sparkline, and gold symbols additionally annotate the CNY-per-gram price. The **market cap heatmap** (4×4) paints a squarified treemap of the top-30 A-shares: tile area encodes market cap, colour encodes the daily change, and a tap opens the full quote page. All three share one repaint path that follows day/night mode, size themselves adaptively to their host, and refresh on the same 15 s cadence as the in-app K-line view; each widget ships a configuration activity for picking symbols and the refresh interval.
+**Market widgets** — three home-screen widgets bring quotes to the launcher without opening the app. The **quote list** (2×2, resizable) shows several watched symbols at once; rows land one by one as responses arrive, so the widget fills in progressively instead of flashing in all at once. The **quote chart** (2×2, resizable) draws a single symbol's trend as a sparkline, and gold symbols additionally annotate the CNY-per-gram price. The **market cap heatmap** (4×4) paints a squarified treemap of the top-30 A-shares: tile area encodes market cap, colour encodes the daily change, and a tap opens the full quote page. All three share one repaint path that follows day/night mode, size themselves adaptively to their host, and receive pushes whenever the in-app K-line view refreshes (interval configurable there); each widget ships a configuration activity for picking symbols and the chart interval. At the OS level widgets still update on Android's 30-minute minimum cadence.
 
 **Compass widget** — tap-to-measure heading on the home screen: ticks, cardinal marks and needles rotate together with the measured azimuth, a fixed marker at the dial top points along the phone's forward direction, and the status text sits on a transparent band. The full-screen `CompassView` adds coordinates, 5° ticks and the same inward index line.
 
@@ -124,6 +123,12 @@ MIT
 ## Recent Changes
 
 ### 2026-11
+- **Market UI:** auto-refresh interval is now configurable (follow trading hours / 15 s / 1 min / 2 min) and persisted; manual intervals are honored exactly without a silent idle-market throttle; signal markers toggle is persisted; chart-widget config no longer saves a mismatched interval or duplicates symbol labels.
+- **LAN chat protocol:** 3-char wire magic (`WAN`/`WRP` announce & reply, `WMS` whole message, `WFR` fragment), peer events `PCL`/`PAD`/`PDL` and message events `MLN`/`MST`/`MSI`/`MDV`/`MUD`/`MSF`/`MRT`/`MRI`, global-broadcast discovery, `KcpSocket::sendMsgTo`, KCP nodelay tuning; ACK/dedupe and fragment reassembly on the native side.
+- **LAN chat UI:** sender-name rows and day separators, softer bubbles; self messages render the body only; FileMsg dialog measures the ViewPager by the current page to remove a blank strip.
+- **App polish:** handler-leak fixes, deprecated API migration, ViewStub-loaded game screen, `NotificationHelper`, `AppDataPaths`, png→webp assets, adaptive (anydpi-v26) launcher icon with restored brand artwork.
+- **Deduction board:** sans-serif type hierarchy, portrait line spacing, non-overflowing bottom bar.
+- **Build:** clarified ABI include options in `app/build.gradle`.
 - **SSH client:** session manager, terminal-as-input-line editing, CJK-safe UTF-8 decoding, ANSI themes with pinch-zoom, background keep-alive.
 - **File transfer:** `FileMsgSocket` aligned with LinxSrvc `TransferEngine` — `RESP_ACCEPT` (0-byte pulls), chunk validation, original-name saving with `-1/-2` dedupe, thread-safe progress callback, per-transfer cancel.
 - **FileMsg discovery:** LAN auto-discovery on UDP `8801` — 1 s beacon (global + subnet broadcast), unicast reply so both sides pair in one round trip, clickable device list, live broadcast toggle.
