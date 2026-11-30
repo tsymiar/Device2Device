@@ -81,7 +81,7 @@
         android:ellipsize="end"
         android:gravity="center"
         android:maxLines="1"
-        android:text="@string/market_widget_loading"
+        android:text="@string/market_loading"
         android:textColor="@color/market_text_hint"
         android:textSize="10sp"
         android:visibility="gone" />
@@ -94,7 +94,7 @@
         android:ellipsize="end"
         android:gravity="end"
         android:maxLines="1"
-        android:text="@string/market_widget_loading"
+        android:text="@string/market_loading"
         android:textColor="@color/market_text_hint"
         android:textSize="9sp" />
 

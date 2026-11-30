@@ -190,7 +190,7 @@
             android:layout_marginStart="6dp"
             android:gravity="end|center_vertical"
             android:maxLines="1"
-            android:text="@string/market_widget_loading"
+            android:text="@string/market_loading"
             android:textColor="@color/market_text_hint"
             android:textSize="9sp" />
     </LinearLayout>

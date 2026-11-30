@@ -234,7 +234,7 @@ public class MarketChartWidgetProvider extends AppWidgetProvider {
                     && cached.item.symbol.equals(item.symbol) ? cached : Row.loading(item, interval);
             manager.updateAppWidget(widgetId,
                     views(context, manager, widgetId, skeleton,
-                            context.getString(R.string.market_widget_loading)));
+                            context.getString(R.string.market_loading)));
             // 同一批取数还没回来就别再发一遍
             if (!sPending.add(widgetId)) {
                 if (batch != null) batch.tick();

@@ -851,7 +851,7 @@ public final class QuoteSource {
             case BINANCE:
                 return "BTCUSDT";
             default:
-                return "sh600519";
+                return "sh601899";
         }
     }
 

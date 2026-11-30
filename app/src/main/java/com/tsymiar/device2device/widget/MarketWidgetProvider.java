@@ -305,7 +305,7 @@ public class MarketWidgetProvider extends AppWidgetProvider {
             try {
                 manager.updateAppWidget(widgetId,
                         baseViews(context, widgetId, readItems(context, widgetId),
-                                context.getString(R.string.market_widget_loading)));
+                                context.getString(R.string.market_loading)));
                 // 行也是 RemoteViews 里写死的颜色，让数据源按新配置重铺一遍
                 manager.notifyAppWidgetViewDataChanged(widgetId, R.id.widget_list);
             } catch (Throwable t) {
@@ -338,7 +338,7 @@ public class MarketWidgetProvider extends AppWidgetProvider {
             final List<Item> items = readItems(context, widgetId);
             rowsFor(context, widgetId);     // 行数先按当前配置对齐，列表才会增删行
             manager.updateAppWidget(widgetId,
-                    baseViews(context, widgetId, items, context.getString(R.string.market_widget_loading)));
+                    baseViews(context, widgetId, items, context.getString(R.string.market_loading)));
             manager.notifyAppWidgetViewDataChanged(widgetId, R.id.widget_list);
             // 同一批取数还没回来就别再发一遍（列表重绑、配置页刷新都会走到这里）
             if (!sPending.add(widgetId)) {
@@ -478,7 +478,7 @@ public class MarketWidgetProvider extends AppWidgetProvider {
         static Row placeholder(Context context) {
             String symbol = QuoteSource.defaultSymbol(QuoteSource.AUTO);
             return loading(new Item(QuoteSource.AUTO, symbol,
-                    context == null ? "" : context.getString(R.string.market_widget_loading)));
+                    context == null ? "" : context.getString(R.string.market_loading)));
         }
     }
 

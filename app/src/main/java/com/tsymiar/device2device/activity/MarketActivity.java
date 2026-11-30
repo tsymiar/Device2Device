@@ -55,16 +55,19 @@ import java.util.Map;
  *  - --interval：周期下拉，列表随所选数据源变化（各源支持的周期不同）
  *  - --symbol：标的输入框，可直接填代码，也可填股票名称/拼音（先搜索再取数，主图显示名称）
  *  - --limit：每屏最多 320 根（可左右拖动查看更早历史）
- *  - 自动更新 ≈ --live + --refresh（默认 15 秒）
+ *  - 自动更新 ≈ --live + --refresh；刷新间隔可选（跟随时段 / 15 秒 / 1 分钟 / 2 分钟，默认跟随）
  *  - 蜡烛图绘制、MA/成交量/MACD/RSI/KDJ 均在 KLineView 中完成；单击主图弹出详情小窗口
- *  - 数据源/周期/标的/自动更新开关均写入 SharedPreferences，退出再进自动恢复上次选择
+ *  - 数据源/周期/标的/自动更新/多空标记开关均写入 SharedPreferences，退出再进自动恢复上次选择
  */
 public class MarketActivity extends AppCompatActivity {
 
     private static final int LIMIT = 320;
     private static final long REFRESH_MS = 15000L;
-    /** 休市时段的降频间隔 */
     private static final long REFRESH_IDLE_MS = 120000L;
+    /** 刷新间隔档位：auto 跟随时段，其余为固定间隔 */
+    private static final String[] REFRESH_CODES = {"auto", "15s", "1m", "2m"};
+    private static final String[] REFRESH_LABELS = {"跟随时段", "15秒", "1分钟", "2分钟"};
+    private static final long[] REFRESH_MILLIS = {0L, 15000L, 60000L, 120000L};
     /** 一轮取数超过这个时长还没回来，就当这次回调丢了：解锁下一次加载，免得永远停在"加载中…" */
     private static final long LOAD_STALE_MS = 60000L;
 
@@ -74,6 +77,8 @@ public class MarketActivity extends AppCompatActivity {
     private static final String K_INTERVAL = "interval";
     private static final String K_SYMBOL = "symbol";
     private static final String K_AUTO = "auto_refresh";
+    private static final String K_NINE = "show_nine";
+    private static final String K_REFRESH = "refresh_interval";
     /**
      * 代码 → 名称的小本本（多行 CATALOG 形式）。
      * 名称只在少数路径拿得到（搜索结果、热力图点击），其余靠网络反查，
@@ -105,6 +110,7 @@ public class MarketActivity extends AppCompatActivity {
 
     private AppCompatSpinner mSourceSpinner;
     private AppCompatSpinner mIntervalSpinner;
+    private AppCompatSpinner mRefreshSpinner;
     private EditText mSymbolEdit;
     private KLineView mChart;
     private TextView mStatus;
@@ -112,6 +118,10 @@ public class MarketActivity extends AppCompatActivity {
     private TextView mNineBtn;
     /** 九转 + 反弹信号是否显示（一个开关管两类信号） */
     private boolean mShowNine = true;
+    private String mRefresh = "auto";
+    /** 拦住 Spinner.setAdapter 补发的选中事件（同周期下拉） */
+    private boolean mRefreshRebuilding = false;
+    private int mExpectedRefreshIndex = 0;
     /** 标的选择区（横屏默认折叠成一行开关，竖屏始终展开） */
     private LinearLayout mSelectRow;
     private LinearLayout mSymbolRow;
@@ -158,8 +168,9 @@ public class MarketActivity extends AppCompatActivity {
         }
     };
 
-    /** 刷新间隔：交易时段 15 秒，休市（粗判见 QuoteSource.marketOpen）2 分钟 */
     private long refreshInterval() {
+        int index = Arrays.asList(REFRESH_CODES).indexOf(mRefresh);
+        if (index > 0) return REFRESH_MILLIS[index];
         return QuoteSource.marketOpen(mSource, symbolText()) ? REFRESH_MS : REFRESH_IDLE_MS;
     }
 
@@ -297,6 +308,9 @@ public class MarketActivity extends AppCompatActivity {
         mInterval = prefs.getString(K_INTERVAL, "1d");
         mSymbol = prefs.getString(K_SYMBOL, QuoteSource.defaultSymbol(mSource));
         mAutoRefresh = prefs.getBoolean(K_AUTO, false);
+        mShowNine = prefs.getBoolean(K_NINE, true);
+        mRefresh = prefs.getString(K_REFRESH, "auto");
+        if (!Arrays.asList(REFRESH_CODES).contains(mRefresh)) mRefresh = "auto";
         // 名字本本里有这只票就先把名字顶上，不必等网络反查
         mNameCode = digitsOf(mSymbol);
         String known = nameOf(prefs, mSymbol);
@@ -310,6 +324,8 @@ public class MarketActivity extends AppCompatActivity {
                 .putString(K_INTERVAL, mInterval)
                 .putString(K_SYMBOL, symbolText())
                 .putBoolean(K_AUTO, mAutoRefresh)
+                .putBoolean(K_NINE, mShowNine)
+                .putString(K_REFRESH, mRefresh)
                 .apply();
     }
 
@@ -341,7 +357,6 @@ public class MarketActivity extends AppCompatActivity {
         return "1m".equals(mInterval);
     }
 
-    /** 第一行：数据源下拉 + 周期下拉 */
     private LinearLayout buildSelectRow() {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -404,11 +419,41 @@ public class MarketActivity extends AppCompatActivity {
             }
         });
 
-        LinearLayout.LayoutParams left = new LinearLayout.LayoutParams(0, dp(38), 1f);
-        LinearLayout.LayoutParams right = new LinearLayout.LayoutParams(0, dp(38), 0.8f);
-        right.setMargins(dp(6), 0, 0, 0);
-        row.addView(mSourceSpinner, left);
-        row.addView(mIntervalSpinner, right);
+        mRefreshSpinner = spinner(REFRESH_CODES.length);
+        mRefreshSpinner.setAdapter(adapter(REFRESH_LABELS));
+        int refreshIndex = Math.max(0, Arrays.asList(REFRESH_CODES).indexOf(mRefresh));
+        mExpectedRefreshIndex = refreshIndex;
+        mRefreshRebuilding = true;
+        mRefreshSpinner.setSelection(refreshIndex, false);
+        mRefreshSpinner.postDelayed(() -> mRefreshRebuilding = false, 200);
+        mRefreshSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                if (mRefreshRebuilding) {
+                    if (position == mExpectedRefreshIndex) mRefreshRebuilding = false;
+                    return;
+                }
+                if (position < 0 || position >= REFRESH_CODES.length) return;
+                String code = REFRESH_CODES[position];
+                if (code.equals(mRefresh)) return;
+                mRefresh = code;
+                savePrefs();
+                if (mAutoRefresh) startAutoRefresh();
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) {
+            }
+        });
+
+        LinearLayout.LayoutParams sourceLp = new LinearLayout.LayoutParams(0, dp(38), 1f);
+        LinearLayout.LayoutParams intervalLp = new LinearLayout.LayoutParams(0, dp(38), 0.6f);
+        intervalLp.setMargins(dp(6), 0, 0, 0);
+        LinearLayout.LayoutParams refreshLp = new LinearLayout.LayoutParams(0, dp(38), 0.7f);
+        refreshLp.setMargins(dp(6), 0, 0, 0);
+        row.addView(mSourceSpinner, sourceLp);
+        row.addView(mIntervalSpinner, intervalLp);
+        row.addView(mRefreshSpinner, refreshLp);
         return row;
     }
 
@@ -454,6 +499,7 @@ public class MarketActivity extends AppCompatActivity {
             mShowNine = !mShowNine;
             mChart.setShowSignals(mShowNine);
             updateNineBtn();
+            savePrefs();
         });
         row.addView(mNineBtn, btnLp);
         updateNineBtn();
@@ -467,6 +513,7 @@ public class MarketActivity extends AppCompatActivity {
         mChart = new KLineView(this);
         mChart.setPalette(mPalette);      // K线坐标/均线/涨跌一整套跟着日间或夜间走
         mChart.setLineMode(isMinuteInterval());
+        mChart.setShowSignals(mShowNine);
         root.addView(mChart, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
     }
@@ -611,7 +658,6 @@ public class MarketActivity extends AppCompatActivity {
                 : buttonBg(C_BTN, C_BTN_STROKE, C_BTN_PRESSED, C_BTN_PRESSED_STROKE));
     }
 
-    /** 数据源变化后重建周期列表；若当前周期不被支持则回落到该源默认周期 */
     private void updateNineBtn() {
         if (mNineBtn == null) return;
         mNineBtn.setText(mShowNine ? "多空标记 开" : "多空标记 关");
@@ -621,6 +667,7 @@ public class MarketActivity extends AppCompatActivity {
                 : buttonBg(C_BTN, C_BTN_STROKE, C_BTN_PRESSED, C_BTN_PRESSED_STROKE));
     }
 
+    /** 周期列表随数据源重建，不支持的周期回落日线 */
     private void refreshIntervals(boolean reload) {
         String[] intervals = QuoteSource.intervals(mSource);
         mIntervals = intervals;

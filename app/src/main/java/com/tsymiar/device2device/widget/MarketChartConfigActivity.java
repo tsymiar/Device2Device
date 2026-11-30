@@ -92,6 +92,9 @@ public class MarketChartConfigActivity extends AppCompatActivity {
     private String mSource = QuoteSource.AUTO;
     private String mInterval = MarketChartWidgetProvider.DEFAULT_INTERVAL;
     private boolean mSearching = false;
+    /** 拦住 Spinner.setAdapter 补发的选中事件，避免保存值与界面显示不一致 */
+    private boolean mIntervalRebuilding = false;
+    private int mExpectedIntervalIndex = 0;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -225,6 +228,10 @@ public class MarketChartConfigActivity extends AppCompatActivity {
         mIntervalSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override
             public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                if (mIntervalRebuilding) {
+                    if (position == mExpectedIntervalIndex) mIntervalRebuilding = false;
+                    return;
+                }
                 if (position < 0 || position >= mIntervals.length) return;
                 mInterval = QuoteSource.normalizeInterval(mIntervals[position]);
             }
@@ -411,7 +418,9 @@ public class MarketChartConfigActivity extends AppCompatActivity {
         if (!alive()) return;      // 结果回来时页面可能已重建，这时弹框会抛 BadTokenException
         String[] labels = new String[items.size()];
         for (int i = 0; i < items.size(); i++) {
-            labels[i] = items.get(i).name + "  " + items.get(i).code;
+            labels[i] = TextUtils.equals(items.get(i).name, items.get(i).code)
+                    ? items.get(i).name
+                    : items.get(i).name + "  " + items.get(i).code;
         }
         new AlertDialog.Builder(this)
                 .setTitle(R.string.title_select_symbol)
@@ -458,7 +467,11 @@ public class MarketChartConfigActivity extends AppCompatActivity {
             mInterval = MarketChartWidgetProvider.DEFAULT_INTERVAL;
             index = Arrays.asList(mIntervals).indexOf(mInterval);
         }
-        mIntervalSpinner.setSelection(Math.max(0, index), false);
+        if (index < 0) index = 0;
+        mIntervalRebuilding = true;
+        mExpectedIntervalIndex = index;
+        mIntervalSpinner.setSelection(index, false);
+        mIntervalSpinner.postDelayed(() -> mIntervalRebuilding = false, 200);
     }
 
     private TextView rowLabel(CharSequence text) {

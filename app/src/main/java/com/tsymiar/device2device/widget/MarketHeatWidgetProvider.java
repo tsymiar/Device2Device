@@ -1606,10 +1606,10 @@ public class MarketHeatWidgetProvider extends AppWidgetProvider {
      */
     private static CharSequence metaText(Context context, List<CapRow> rows) {
         if (rows == null || rows.isEmpty()) {
-            return sError == null ? context.getString(R.string.market_widget_loading) : sError;
+            return sError == null ? context.getString(R.string.market_loading) : sError;
         }
         if (sBreadth == null) {
-            return sError == null ? context.getString(R.string.market_widget_loading) : sError;
+            return sError == null ? context.getString(R.string.market_loading) : sError;
         }
         MarketPalette palette = MarketPalette.of(context);
         int dim = color(context, R.color.market_text_hint);
@@ -1653,7 +1653,7 @@ public class MarketHeatWidgetProvider extends AppWidgetProvider {
     private static String emptyText(Context context, List<CapRow> rows) {
         if (rows == null || rows.isEmpty()) {
             return sError != null && !TextUtils.isEmpty(sError)
-                    ? sError : context.getString(R.string.market_widget_loading);
+                    ? sError : context.getString(R.string.market_loading);
         }
         return context.getString(R.string.market_heat_widget_none);
     }

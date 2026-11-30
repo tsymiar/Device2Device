@@ -50,7 +50,7 @@
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
                 android:maxLines="1"
-                android:text="@string/market_widget_loading"
+                android:text="@string/market_loading"
                 android:textColor="@color/market_text_hint"
                 android:textSize="9sp" />
         </LinearLayout>
@@ -412,7 +412,7 @@
         android:ellipsize="end"
         android:gravity="center"
         android:maxLines="1"
-        android:text="@string/market_widget_loading"
+        android:text="@string/market_loading"
         android:textColor="@color/market_text_hint"
         android:textSize="11sp"
         android:visibility="gone" />
