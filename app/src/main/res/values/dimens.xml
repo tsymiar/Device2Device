@@ -4,7 +4,6 @@
     <dimen name="spacing_xs">4dp</dimen>
     <dimen name="spacing_sm">6dp</dimen>
     <dimen name="spacing_md">10dp</dimen>
-    <dimen name="spacing_lg">16dp</dimen>
 
     <!-- 控件尺寸 -->
     <dimen name="icon_size">34dp</dimen>

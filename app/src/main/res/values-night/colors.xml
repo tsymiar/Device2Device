@@ -22,7 +22,6 @@
     <color name="market_on">#FFFF964F</color>
     <color name="market_on_pressed">#FFE07A38</color>
     <color name="market_on_text">#FF0A0A12</color>
-    <color name="market_up">#FFD62728</color>
     <color name="market_down">#FF2CA02C</color>
     <color name="market_flat">#FF9AA4B2</color>
     <color name="market_grid">#FF20262F</color>
@@ -64,7 +63,6 @@
     <color name="lan_bubble_self">#FF1B3550</color>
     <color name="lan_bubble_peer">#FF143B36</color>
     <color name="lan_bubble_error">#FF4A2422</color>
-    <color name="lan_bubble_stroke">#FF455A64</color>
     <!-- 强调色：深底上必须取浅色 -->
     <color name="lan_accent">#FF80CBC4</color>
     <color name="lan_field_bg">#FF2A3238</color>
@@ -111,7 +109,6 @@
     <!-- 聊天气泡 -->
     <color name="ui_bubble_peer">#FF2A3238</color>
     <color name="ui_bubble_self">#FF880E4F</color>
-    <color name="ui_on_bubble_self">#FFFFFFFF</color>
     <color name="ui_on_bubble_self_dim">#FFE0E0E0</color>
 
     <!-- 旧主题三色：深色下整体提亮；colorPrimaryDark 是状态栏与实心底，必须更深 -->

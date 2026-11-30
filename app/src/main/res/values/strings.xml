@@ -74,7 +74,6 @@
     <string name="file_msg_share_cancelling">正在取消…</string>
     <string name="file_msg_share_cancelled">已取消 · 对端残留 %1$s</string>
     <string name="file_msg_share_partial">部分发送 %1$d/%2$d</string>
-    <string name="file_msg_share_action_cancel">取消</string>
     <string name="file_msg_share_action_delete">删除远程文件</string>
     <string name="file_msg_share_done">已发送 %1$d/%2$d 个文件</string>
     <string name="file_msg_share_failed">发送失败（code %1$d）</string>
@@ -102,7 +101,6 @@
     <string name="market_widget_label">📈 行情列表</string>
     <string name="market_widget_desc">一个部件可放多个自选标的的最新价与涨跌幅，小字标出市场代码，超出高度可上下滚动。</string>
     <string name="market_widget_config">行情列表设置</string>
-    <string name="market_widget_loading">加载中…</string>
     <string name="action_refresh">刷新</string>
     <string name="market_widget_title">行情</string>
     <!-- 行情曲线小部件：桌面上与「行情」并列的另一个部件，只盯一个标的画走势 -->
@@ -166,7 +164,6 @@
     <string name="window">数据发送窗口</string>
     <string name="received">显示接收数据</string>
     <string name="entry">点击进入</string>
-    <string name="file_local">/SerialConn/signal.dat</string>
     <string name="file_provider_authority" translatable="false">com.tsymiar.device2device.fileprovider</string>
     <string name="sdcard_device2device">数据将存于Device2Device目录下</string>
     <string name="ill_reply">请输入你要说的话,我应该会很快回复的。</string>
@@ -343,7 +340,6 @@
     <!-- ===== SSH 会话管理（JuiceSSH 风格） ===== -->
     <string name="ssh_sessions">SSH 会话</string>
     <string name="ssh_session_new">＋ 新建会话</string>
-    <string name="ssh_session_temp">临时连接</string>
     <string name="ssh_session_hint">点击会话直接连接，长按可编辑或删除。密钥与主机指纹仅保存在本机。</string>
     <string name="ssh_session_empty">点「新建会话」添加，或「临时连接」直接连一次。</string>
     <string name="ssh_session_name">会话名称（可选）</string>
@@ -355,7 +351,6 @@
     <string name="ssh_session_key_pass">私钥口令（可选）</string>
     <string name="ssh_session_need_key">请先选择私钥文件</string>
     <string name="ssh_session_edit">编辑</string>
-    <string name="ssh_session_delete">删除</string>
     <string name="ssh_host_key_changed">⚠ 主机密钥变更！本次连接已拒绝。</string>
     <string name="ssh_notify_title">SSH 连接中 · 点击返回</string>
     <string name="ssh_notify_channel">SSH 后台连接</string>
@@ -465,8 +460,6 @@
     <string name="avatar_pick_photo">选择照片</string>
     <string name="avatar_pick_obj">选择 OBJ 模型</string>
     <string name="avatar_pick_anny">选择 anny.mhb</string>
-    <string name="avatar_open_gallery_failed">无法打开相册</string>
-    <string name="avatar_open_picker_failed">无法打开文件选择器</string>
     <string name="avatar_api_key_label">API Key（tripo3d.com 后台获取，仅保存在本机）</string>
     <string name="avatar_api_key_hint">tsk_…</string>
     <string name="avatar_face_limit">面数上限（手机建议 8000~30000，越大越精细也越慢）</string>

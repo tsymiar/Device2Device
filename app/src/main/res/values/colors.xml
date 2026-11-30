@@ -5,13 +5,9 @@
     <color name="colorAccent">#D81B60</color>
     <!-- 启动图标自适应图层的品牌底色（与原始图标背景一致） -->
     <color name="ic_launcher_background">#4C909B</color>
-    <color name="playback_indicator">#ffff66</color>
     <color name="grid_line">#66ffffff</color>
     <color name="time_value">#ddffffdd</color>
     <color name="time_value_shadow">#aa000000</color>
-    <color name="waveform_selected">#33b5e5</color>
-    <color name="waveform_unselected">#195a72</color>
-    <color name="waveform_unselected_overlay">#0a242d</color>
     <!-- 对话框 -->
     <color name="dialog_text_primary">#212121</color>
     <color name="dialog_text_secondary">#757575</color>
@@ -87,7 +83,6 @@
     <color name="lan_bubble_self">#FFE3F2FD</color>
     <color name="lan_bubble_peer">#FFE0F2F1</color>
     <color name="lan_bubble_error">#FFFDECEA</color>
-    <color name="lan_bubble_stroke">#FFCFD8DC</color>
     <color name="lan_error_stroke">#66B71C1C</color>
     <!-- 对端发送者名的可辨色板：按名字哈希取色，不同设备一眼可分 -->
     <color name="lan_name_1">#FF1565C0</color>
