@@ -24,7 +24,7 @@
         <Button
             android:id="@+id/btn_ssh_temp"
             style="@style/CtrlKey"
-            android:text="@string/ssh_session_temp" />
+            android:text="@string/ssh_temp_connection" />
 
         <Button
             android:id="@+id/btn_ssh_new"

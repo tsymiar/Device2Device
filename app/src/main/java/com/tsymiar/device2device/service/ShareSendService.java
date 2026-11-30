@@ -242,7 +242,7 @@ public class ShareSendService extends Service {
             PendingIntent cancel = PendingIntent.getService(this, 1,
                     new Intent(this, ShareSendService.class).setAction(ACTION_CANCEL), piFlags);
             builder.addAction(new Notification.Action.Builder(null,
-                    getString(R.string.file_msg_share_action_cancel), cancel).build());
+                    getString(R.string.action_cancel), cancel).build());
         } else if (cancelled) {
             // 取消后给一次「删除远程文件」
             PendingIntent delete = PendingIntent.getService(this, 2,

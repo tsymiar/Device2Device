@@ -131,7 +131,7 @@ public class SshSessionListDialog {
 
     private void showItemMenu(SshConnection c) {
         String[] actions = {"连接", mActivity.getString(R.string.ssh_session_edit),
-                mActivity.getString(R.string.ssh_session_delete)};
+                mActivity.getString(R.string.action_delete)};
         new AlertDialog.Builder(mActivity)
                 .setTitle(c.displayName())
                 .setItems(actions, (dialog, which) -> {
@@ -148,7 +148,7 @@ public class SshSessionListDialog {
 
     private void confirmDelete(SshConnection c) {
         new AlertDialog.Builder(mActivity)
-                .setTitle(R.string.ssh_session_delete)
+                .setTitle(R.string.action_delete)
                 .setMessage(mActivity.getString(R.string.ssh_delete_session, c.displayName()))
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(android.R.string.ok, (dialog, which) -> {
