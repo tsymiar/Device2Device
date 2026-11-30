@@ -75,12 +75,8 @@ android {
 }
 
 dependencies {
-    implementation fileTree(dir: 'libs', include: '*.aar').each { File file ->
-        def name = file.name.lastIndexOf('.').with { it != -1 ? file.name[0..<it] : file.name }
-        compile(name: name, ext: 'aar')
-        dependencies.add("compile", [name: name, ext: 'aar'])
-        compile 'com.android.support:appcompat-v7:23.4.0'
-    }
+    // 单个 fileTree 即可引入全部本地 aar/jar/so；原先循环里还用废弃的 compile
+    // 重复声明依赖，并混入了旧 support-v7 23.4.0（与 AndroidX 冲突）
     implementation fileTree(dir: 'libs', include: ['*.aar', '*.jar', '*.so'], exclude: [])
     implementation 'androidx.appcompat:appcompat:1.4.1'
     implementation 'androidx.constraintlayout:constraintlayout:2.0.4'
