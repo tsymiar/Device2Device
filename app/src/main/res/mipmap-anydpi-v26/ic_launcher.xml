@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Android 8.0+ 自适应启动图标：背景为品牌青色，前景为白色图形（缩放到 66% 安全区内） -->
+<!-- Android 8.0+ 自适应启动图标：背景为品牌青色，前景图案内收留出安全区边距 -->
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
     <background android:drawable="@color/ic_launcher_background" />
     <foreground android:drawable="@mipmap/ic_launcher_foreground" />
