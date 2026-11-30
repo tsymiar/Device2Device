@@ -68,6 +68,44 @@ public final class QuoteSource {
     /** auto 模式的尝试顺序（okx 接口在国内不可达，已移除） */
     private static final List<String> AUTO_ORDER = Arrays.asList(TENCENT, EAST, BINANCE);
 
+    // ===== 行情页数据源下拉的合并类目 =====
+    /** A股类目：腾讯 + 东财共用一个入口，取数按类目内顺序逐个容错回退 */
+    public static final String ASTOCK = "astock";
+    /** 黄金类目：沪金 + 伦敦金 + 纽约金 */
+    public static final String GOLDSET = "goldset";
+    /** 原油类目：WTI + 布伦特 */
+    public static final String OILSET = "oilset";
+
+    /**
+     * 行情页 UI 下拉的入口列表：同属一类的源合并成一个类目入口。
+     * SOURCES 保持全量不变 —— widget 配置仍按单源存，取数兼容两类 id。
+     */
+    public static final String[] CATEGORIES = {AUTO, ASTOCK, GOLDSET, OILSET, NG, USD, BINANCE};
+
+    /** 类目 -> 类目内源的尝试顺序（复用 load() 既有的级联回退机制） */
+    private static final Map<String, List<String>> CATEGORY_ORDER = new LinkedHashMap<>();
+
+    static {
+        CATEGORY_ORDER.put(ASTOCK, Arrays.asList(TENCENT, EAST));
+        CATEGORY_ORDER.put(GOLDSET, Arrays.asList(GOLD, XAU, GC));
+        CATEGORY_ORDER.put(OILSET, Arrays.asList(CRUDE, BRENT));
+    }
+
+    /** 是否为合并类目入口 */
+    public static boolean isCategory(String entry) {
+        return entry != null && CATEGORY_ORDER.containsKey(entry);
+    }
+
+    /** 旧版本存的单源 id 归并到所属类目（不属于任何类目的原样返回，如 auto/ng/usd/binance） */
+    public static String toCategory(String source) {
+        String src = source == null ? AUTO : source;
+        if (isCategory(src)) return src;
+        for (Map.Entry<String, List<String>> e : CATEGORY_ORDER.entrySet()) {
+            if (e.getValue().contains(src)) return e.getKey();
+        }
+        return src;
+    }
+
     /** 新浪国际期货：源名 -> {K线代码, 快照代码}（脚本 SINA_FUTURES） */
     private static final Map<String, String[]> SINA_FUTURES = new LinkedHashMap<>();
     /** 支持别名/中文名选源的数据源集合（脚本 COMMODITY_SOURCES） */
@@ -772,9 +810,15 @@ public final class QuoteSource {
     }
 
     // ===== 对外：UI 用的元信息 =====
-    /** 下拉标题：源名 + 覆盖范围 */
+    /** 下拉标题：源名 + 覆盖范围（合并类目注明包含的源） */
     public static String label(String source) {
         switch (source == null ? AUTO : source) {
+            case ASTOCK:
+                return "A股(腾讯/东财)";
+            case GOLDSET:
+                return "黄金(沪金/伦敦金/纽约金)";
+            case OILSET:
+                return "原油(WTI/布伦特)";
             case TENCENT:
                 return "tencent   A股/指数/基金";
             case EAST:
@@ -800,9 +844,15 @@ public final class QuoteSource {
         }
     }
 
-    /** 代码输入框提示：按源分类给出该源的代码写法 */
+    /** 代码输入框提示：按源分类给出该源的代码写法（合并类目给全类通用的写法） */
     public static String symbolHint(String source) {
         switch (source == null ? AUTO : source) {
+            case ASTOCK:
+                return "A股：紫金矿业 / zjky / 601899（腾讯/东财自动回退）";
+            case GOLDSET:
+                return "黄金：沪金 / 现货黄金 / XAU / 纽约金 / GC";
+            case OILSET:
+                return "原油：CL / WTI / 原油 / 布伦特 / OIL";
             case TENCENT:
                 return "A股名称或代码：紫金矿业 / zjky / sh601899";
             case EAST:
@@ -830,6 +880,12 @@ public final class QuoteSource {
 
     public static String defaultSymbol(String source) {
         switch (source == null ? AUTO : source) {
+            case ASTOCK:
+                return "sh601899";
+            case GOLDSET:
+                return "AU0";
+            case OILSET:
+                return "CL";
             case TENCENT:
                 return "sh601899";
             case EAST:
@@ -855,8 +911,9 @@ public final class QuoteSource {
         }
     }
 
-    /** 是否为商品 / 指数源（gold/xau/gc/crude/brent/ng/usd） */
+    /** 是否为商品 / 指数源（gold/xau/gc/crude/brent/ng/usd；黄金/原油合并类目也算） */
     public static boolean isCommodity(String source) {
+        if (isCategory(source)) return !ASTOCK.equals(source);
         return COMMODITY_SOURCES.contains(source);
     }
 
@@ -872,7 +929,7 @@ public final class QuoteSource {
         Calendar now = Calendar.getInstance(TimeZone.getTimeZone("GMT+8"));
         int dow = now.get(Calendar.DAY_OF_WEEK);
         if (dow == Calendar.SATURDAY || dow == Calendar.SUNDAY) return false;
-        boolean domestic = TENCENT.equals(src) || EAST.equals(src)
+        boolean domestic = TENCENT.equals(src) || EAST.equals(src) || ASTOCK.equals(src)
                 || (AUTO.equals(src) && DOMESTIC.matcher(sym).find());
         if (!domestic) return true;     // 商品/外汇/其余：工作日近似连续交易
         int hm = now.get(Calendar.HOUR_OF_DAY) * 100 + now.get(Calendar.MINUTE);
@@ -883,6 +940,14 @@ public final class QuoteSource {
     public static boolean accepts(String source, String symbol) {
         String text = symbol == null ? "" : symbol.trim();
         if (text.isEmpty()) return true;
+        if (isCategory(source)) {
+            // 合并类目：A股类只认 A股/指数代码形态；商品类认别名/合约写法，
+            // A股与加密代码都判不接 —— 选标的搜到股票时好自动切回 A股类目
+            if (ASTOCK.equals(source)) return DOMESTIC.matcher(text).find();
+            boolean domestic = DOMESTIC.matcher(text).find();
+            boolean crypto = CRYPTO.matcher(text.toUpperCase(Locale.US)).matches();
+            return !domestic && !crypto;
+        }
         if (COMMODITY_SOURCES.contains(source)) {
             String target = COMMODITY_ALIASES.get(text.toLowerCase(Locale.US));
             List<String> order = target == null ? null : SYMBOL_SOURCE_ORDER.get(target);
@@ -900,9 +965,17 @@ public final class QuoteSource {
         return DOMESTIC.matcher(text).find();
     }
 
-    /** 该源支持的周期（UI 根据所选源重建下拉） */
+    /** 该源支持的周期（UI 根据所选源重建下拉）；合并类目取成员周期的并集（按出现顺序去重） */
     public static String[] intervals(String source) {
         String[] list = SUPPORTED.get(source == null ? AUTO : source);
+        if (list == null && isCategory(source)) {
+            java.util.LinkedHashSet<String> merged = new java.util.LinkedHashSet<>();
+            for (String member : CATEGORY_ORDER.get(source)) {
+                String[] sub = SUPPORTED.get(member);
+                if (sub != null) merged.addAll(Arrays.asList(sub));
+            }
+            if (!merged.isEmpty()) return merged.toArray(new String[0]);
+        }
         return list == null ? SUPPORTED.get(AUTO) : list;
     }
 
@@ -1479,9 +1552,11 @@ public final class QuoteSource {
         return true;
     }
 
-    /** auto 模式按标的形态挑源（脚本 candidate_sources） */
+    /** auto 模式按标的形态挑源（脚本 candidate_sources）；合并类目展开成类目内尝试顺序 */
     private static List<String> candidates(String source, String symbol) {
         if (source != null && !AUTO.equals(source)) {
+            List<String> category = CATEGORY_ORDER.get(source);
+            if (category != null) return category;
             if (Arrays.asList(SOURCES).contains(source)) return Collections.singletonList(source);
             return Collections.singletonList(AUTO);
         }

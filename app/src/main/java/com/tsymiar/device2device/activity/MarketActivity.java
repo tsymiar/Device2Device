@@ -50,8 +50,8 @@ import java.util.Map;
  * 行情(K线)页面。
  *
  * 功能对应 MyAutomatic/toolset/matkline.py：
- *  - --source：数据源下拉（按代码形态分类：A股 / 东方财富 / 沪金 / 伦敦金 / 纽约金 /
- *              原油 / 布伦特 / 天然气 / 美元指数 / 币安 / 自动）
+ *  - --source：数据源下拉（A股 / 黄金 / 原油 / 天然气 / 美元指数 / 币安 / 自动；
+ *              同属一类的源合并成一个入口，取数按类目内顺序回退）
  *  - --interval：周期下拉，列表随所选数据源变化（各源支持的周期不同）
  *  - --symbol：标的输入框，可直接填代码，也可填股票名称/拼音（先搜索再取数，主图显示名称）
  *  - --limit：每屏最多 320 根（可左右拖动查看更早历史）
@@ -211,7 +211,7 @@ public class MarketActivity extends AppCompatActivity {
         // 屏幕常亮：自动更新时不希望熄屏中断行情查看
         getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         // 数据源下拉选中上次选中的那一档（false 表示不要触发 onItemSelected 里的重复加载）
-        int sourceIndex = Arrays.asList(QuoteSource.SOURCES).indexOf(mSource);
+        int sourceIndex = Arrays.asList(QuoteSource.CATEGORIES).indexOf(mSource);
         mSourceSpinner.setSelection(Math.max(0, sourceIndex), false);
 
         setContentView(root);
@@ -272,7 +272,7 @@ public class MarketActivity extends AppCompatActivity {
             mSymbolEdit.setText(mSymbol);
             mSymbolEdit.setSelection(mSymbol == null ? 0 : mSymbol.length());
         }
-        int sourceIndex = Arrays.asList(QuoteSource.SOURCES).indexOf(mSource);
+        int sourceIndex = Arrays.asList(QuoteSource.CATEGORIES).indexOf(mSource);
         if (mSourceSpinner != null) {
             mSourceSpinner.setSelection(Math.max(0, sourceIndex), false);
         }
@@ -302,9 +302,10 @@ public class MarketActivity extends AppCompatActivity {
     // ===== 记忆上次选择 =====
     private void restorePrefs() {
         SharedPreferences prefs = getSharedPreferences(PREF, MODE_PRIVATE);
-        mSource = prefs.getString(K_SOURCE, QuoteSource.AUTO);
-        // 历史版本里存过已下线的源（如 okx）时回落到 auto
-        if (!Arrays.asList(QuoteSource.SOURCES).contains(mSource)) mSource = QuoteSource.AUTO;
+        // 历史版本存的是单源 id（tencent/gold/crude...），先归并到合并类目；
+        // 仍不在入口列表里的（如已下线的 okx）回落 auto
+        mSource = QuoteSource.toCategory(prefs.getString(K_SOURCE, QuoteSource.AUTO));
+        if (!Arrays.asList(QuoteSource.CATEGORIES).contains(mSource)) mSource = QuoteSource.AUTO;
         mInterval = prefs.getString(K_INTERVAL, "1d");
         mSymbol = prefs.getString(K_SYMBOL, QuoteSource.defaultSymbol(mSource));
         mAutoRefresh = prefs.getBoolean(K_AUTO, false);
@@ -362,16 +363,16 @@ public class MarketActivity extends AppCompatActivity {
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
 
-        mSourceSpinner = spinner(QuoteSource.SOURCES.length);
-        String[] sourceLabels = new String[QuoteSource.SOURCES.length];
-        for (int i = 0; i < QuoteSource.SOURCES.length; i++) {
-            sourceLabels[i] = QuoteSource.label(QuoteSource.SOURCES[i]);
+        mSourceSpinner = spinner(QuoteSource.CATEGORIES.length);
+        String[] sourceLabels = new String[QuoteSource.CATEGORIES.length];
+        for (int i = 0; i < QuoteSource.CATEGORIES.length; i++) {
+            sourceLabels[i] = QuoteSource.label(QuoteSource.CATEGORIES[i]);
         }
         mSourceSpinner.setAdapter(adapter(sourceLabels));
         mSourceSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override
             public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
-                String source = QuoteSource.SOURCES[position];
+                String source = QuoteSource.CATEGORIES[position];
                 if (source.equals(mSource)) return;
                 mSource = source;
                 // 换数据源=换一套指标口径（有无成交量都可能变），副图选择回到该源默认
@@ -802,10 +803,10 @@ public class MarketActivity extends AppCompatActivity {
         mSymbolEdit.setText(symbol.code);
         mSymbolEdit.setSelection(symbol.code.length());
         applyName(symbol.code, symbol.name);
-        // 搜到的是股票而当前数据源是商品/加密分类时，自动切回 A股源，避免查不到
+        // 搜到的是股票而当前数据源是商品/加密分类时，自动切回 A股类目，避免查不到
         if (!QuoteSource.accepts(mSource, symbol.code)) {
-            mSource = QuoteSource.TENCENT;
-            int index = Arrays.asList(QuoteSource.SOURCES).indexOf(mSource);
+            mSource = QuoteSource.ASTOCK;
+            int index = Arrays.asList(QuoteSource.CATEGORIES).indexOf(mSource);
             mSourceSpinner.setSelection(Math.max(0, index), false);
             mChart.resetPanelChoice();
             refreshIntervals(false);
