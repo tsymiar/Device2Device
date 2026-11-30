@@ -1174,8 +1174,10 @@ public class LanMsgDialog extends Dialog {
         }
         // 记录上一个说话人，供下一条判断是否隐藏名字行
         mLastPeerSender = kind == KIND_PEER ? sender : null;
-        // XML 里 layout_gravity 默认是 start，自己发的那条要放在右边
+        // XML 里 layout_gravity 默认是 start，自己发的那条要放在右边。
+        // 图片行正文 TextView 是 GONE，图片自己也得跟着摆过去，否则发出去的图留在左边
         applyLayoutGravity(bubble, gravity);
+        applyLayoutGravity(photo, gravity);
         applyLayoutGravity(time, gravity);
 
         if (tvChatHint != null) {

@@ -555,44 +555,6 @@ public class MarketHeatWidgetProvider extends AppWidgetProvider {
             return MarketHeatWidgetProvider.scrollable(new int[]{widthPx, visible, canvas});
         }
 
-        /**
-         * 每一格摆在哪（相对马赛克这块地的 px 矩形），自上而下、自左而右。
-         *
-         * 只按市值份额往下分（兄弟间留 {@link #SEAM_PX}），不套摆放那套面积预算 ——
-         * 差不到一两个百分点，当点击区域够用。
-         */
-        List<HeatSlot> slots() {
-            List<HeatSlot> out = new ArrayList<>();
-            int top = 0;
-            for (int i = 0; i < rows.size(); i++) {
-                collect(rows.get(i), 0, top, widthPx, Math.max(1, heights[i]), out);
-                top += Math.max(1, heights[i]);
-            }
-            return out;
-        }
-
-        /** 递归摊平一块：横排分宽、竖排分高，兄弟之间各让 SEAM_PX 一条缝 */
-        private void collect(MarketTreemap.Node node, int left, int top, int width, int height,
-                             List<HeatSlot> out) {
-            if (node == null) return;
-            if (node.isLeaf()) {
-                out.add(new HeatSlot(node.row, left, top, Math.max(1, width), Math.max(1, height)));
-                return;
-            }
-            boolean along = node.alongWidth;
-            int length = Math.max(1, along ? width : height);
-            int[] pieces = sharesOut(node.children, length, null);
-            int at = 0;
-            for (int i = 0; i < node.children.size(); i++) {
-                int piece = Math.max(1, pieces[i]);
-                if (along) {
-                    collect(node.children.get(i), left + at, top, piece, height, out);
-                } else {
-                    collect(node.children.get(i), left, top + at, width, piece, out);
-                }
-                at += piece + SEAM_PX;
-            }
-        }
     }
 
     /** 一格的位置（px，相对马赛克左上角）与它代表的那只票 */
@@ -816,9 +778,20 @@ public class MarketHeatWidgetProvider extends AppWidgetProvider {
      */
     static RemoteViews rowViews(Context context, int widgetId, MarketTreemap.Node row,
                                 int widthPx, int heightPx) {
+        return rowViews(context, widgetId, row, widthPx, heightPx, null, 0);
+    }
+
+    /** 铺一行；slots 非 null 时把这一行里每片格子的真实矩形按 topPx 偏移后交给点击槽 */
+    static RemoteViews rowViews(Context context, int widgetId, MarketTreemap.Node row,
+                                int widthPx, int heightPx, List<HeatSlot> slots, int topPx) {
         if (row == null || context == null || widthPx <= 0 || heightPx <= 0) return null;
-        RemoteViews views = new MapBrush(context, widgetId * TILE_CODE_STRIDE, hostScale(context))
-                .draw(row, widthPx, heightPx);
+        MapBrush brush = new MapBrush(context, widgetId * TILE_CODE_STRIDE, hostScale(context));
+        RemoteViews views = brush.draw(row, widthPx, heightPx);
+        if (slots != null) {
+            for (HeatSlot s : brush.drawnSlots()) {
+                slots.add(new HeatSlot(s.row, s.left, s.top + topPx, s.width, s.height));
+            }
+        }
         // 行高写死：格子上那几个 setHeight / setMaxHeight 在桌面那个 TextView 上不生效
         // （高度跟着文字走），行就比排版高、点击槽跟着错位；改条目的 LayoutParams 一定管用
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -842,6 +815,8 @@ public class MarketHeatWidgetProvider extends AppWidgetProvider {
         private final int gapPx;
         private final MarketPalette palette;
         private int codes;
+        /** 绘制时顺手记下每片叶子的真实矩形，点击槽按它摆才不会和格子错位 */
+        private final List<HeatSlot> drawnSlots = new ArrayList<>();
 
         MapBrush(Context context, int firstCode, float uiScale) {
             this.context = context;
@@ -862,9 +837,15 @@ public class MarketHeatWidgetProvider extends AppWidgetProvider {
             heightPx = Math.max(1, heightPx);
             // 先量一遍缝吃掉多少面积：缝是一层一层从边长里扣的，不先算清总量，
             // 就没法让每个格子只摊同一份折扣（见下面那个 draw）
+            drawnSlots.clear();
             Map<MarketTreemap.Node, int[]> geo = new IdentityHashMap<>();
             int seams = measureSeams(node, widthPx, heightPx, geo);
-            return draw(node, widthPx, heightPx, (double) widthPx * heightPx - seams, geo);
+            return draw(node, widthPx, heightPx, (double) widthPx * heightPx - seams, geo, 0, 0);
+        }
+
+        /** 与本次绘制同源的格子矩形（相对这棵子树左上角）：点击槽直接拿它摆 */
+        List<HeatSlot> drawnSlots() {
+            return drawnSlots;
         }
 
         /**
@@ -878,10 +859,14 @@ public class MarketHeatWidgetProvider extends AppWidgetProvider {
          * 所以既不溢出，也不会往里缩。
          */
         private RemoteViews draw(MarketTreemap.Node node, int widthPx, int heightPx,
-                                 double budget, Map<MarketTreemap.Node, int[]> geo) {
+                                 double budget, Map<MarketTreemap.Node, int[]> geo,
+                                 int left, int top) {
             widthPx = Math.max(1, widthPx);
             heightPx = Math.max(1, heightPx);
-            if (node.isLeaf()) return tile(node.row, widthPx, heightPx);
+            if (node.isLeaf()) {
+                drawnSlots.add(new HeatSlot(node.row, left, top, widthPx, heightPx));
+                return tile(node.row, widthPx, heightPx);
+            }
 
             boolean along = node.alongWidth;
             List<MarketTreemap.Node> kids = node.children;
@@ -917,11 +902,18 @@ public class MarketHeatWidgetProvider extends AppWidgetProvider {
                 targets[i] = (share[i] + (gi == null ? 0d : gi[2])) / Math.max(1, cross);
             }
             int[] sizes = shares(kids, spare, targets);
+            int at = 0;
             for (int i = 0; i < kids.size(); i++) {
-                if (i > 0 && seam > 0) views.addView(rootId, seam(along, seam, cross));
+                if (i > 0 && seam > 0) {
+                    views.addView(rootId, seam(along, seam, cross));
+                    at += seam;
+                }
                 int piece = sizes[i];
+                // 点击槽与绘制共用这里的分段和缝宽，不会再出现「点这块开那只」
                 views.addView(rootId, draw(kids.get(i),
-                        along ? piece : cross, along ? cross : piece, share[i], geo));
+                        along ? piece : cross, along ? cross : piece, share[i], geo,
+                        along ? left + at : left, along ? top : top + at));
+                at += piece;
             }
             return views;
         }
@@ -1516,15 +1508,21 @@ public class MarketHeatWidgetProvider extends AppWidgetProvider {
         views.setViewVisibility(R.id.widget_market_heat_empty, View.GONE);
         RemoteViews mosaic = new RemoteViews(context.getPackageName(), R.layout.widget_market_heat_col);
         mosaic.removeAllViews(R.id.widget_market_heat_col);
+        // 点击槽与绘制同步收集：早先另按纯市值比例算一遍位置，与按面积预算画出来的格子
+        // 差几个像素，点这一格就可能开旁边那只；现在直接用绘制时记下的矩形
+        List<HeatSlot> slots = new ArrayList<>();
+        int top = 0;
         for (int i = 0; i < layout.rows.size(); i++) {
             int h = i < layout.heights.length ? layout.heights[i] : 0;
-            RemoteViews row = rowViews(context, widgetId, layout.rows.get(i), layout.widthPx, h);
+            RemoteViews row = rowViews(context, widgetId, layout.rows.get(i), layout.widthPx, h,
+                    slots, top);
             if (row != null) mosaic.addView(R.id.widget_market_heat_col, row);
+            top += Math.max(1, h);
         }
         views.removeAllViews(R.id.widget_market_heat_map);
         views.addView(R.id.widget_market_heat_map, mosaic);
         // 透明点击槽：一格一个，按这一格的像素位置摆上去（点得准靠的是这一层，见 SLOT_COUNT）
-        paintSlots(context, views, widgetId, layout);
+        paintSlots(context, views, widgetId, slots);
     }
 
     /**
@@ -1533,10 +1531,9 @@ public class MarketHeatWidgetProvider extends AppWidgetProvider {
      * 这些 API 是 31 才有的：老系统摆不了，就全收起来，点击退回列表那一层（只精确到行）。
      */
     private static void paintSlots(Context context, RemoteViews views, int widgetId,
-                                   HeatLayout layout) {
+                                   List<HeatSlot> slots) {
         // 画布等于可见高度（见 canvasPx），整片马赛克都在可见范围内 —— 槽可以一直摆，
         // 不必再和「滚动」二选一
-        List<HeatSlot> slots = layout.slots();
         boolean place = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S;
         float density = context.getResources().getDisplayMetrics().density;
         for (int i = 0; i < SLOT_COUNT; i++) {
