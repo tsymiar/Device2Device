@@ -56,7 +56,7 @@ CPP_FUNC_VIEW(nativeRender)(JNIEnv* env, jobject thiz, jobject surface, jobject 
 JNIEXPORT jlong JNICALL CPP_FUNC_TIME(getAbsoluteTimestamp)(JNIEnv *, jclass);
 JNIEXPORT jlong JNICALL CPP_FUNC_TIME(getBootTimestamp)(JNIEnv *, jclass);
 
-JNIEXPORT jint JNICALL CPP_FUNC_FILE(convertAudioFiles)(JNIEnv *, jclass, jstring, jstring);
+JNIEXPORT jint JNICALL CPP_FUNC_FILE(convertAudioFiles)(JNIEnv *, jclass, jstring, jstring, jint, jint);
 
 JNIEXPORT jint JNICALL CPP_FUNC_NETWORK(startTcpServer)(JNIEnv* , jclass, jint);
 JNIEXPORT jint JNICALL CPP_FUNC_NETWORK(stopTcpServer)(JNIEnv* , jclass);

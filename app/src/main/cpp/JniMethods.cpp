@@ -597,11 +597,12 @@ static FileMsgSocket* newFileMsg() {
     return p;
 }
 
-JNIEXPORT jint JNICALL CPP_FUNC_FILE(convertAudioFiles)(JNIEnv* env, jclass, jstring from, jstring save)
+JNIEXPORT jint JNICALL CPP_FUNC_FILE(convertAudioFiles)(JNIEnv* env, jclass, jstring from,
+                                                        jstring save, jint sampleRate, jint channels)
 {
     std::string source = Jstring2Cstring(env, from);
     std::string target = Jstring2Cstring(env, save);
-    int stat = convertAudioFiles(source.c_str(), target.c_str());
+    int stat = convertAudioFiles(source.c_str(), target.c_str(), sampleRate, channels);
     if (stat < 0) {
         LOGE("covert audio file from '%s' to '%s' failed", source.c_str(), target.c_str());
     }

@@ -17,6 +17,8 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Message;
+import android.content.SharedPreferences;
+import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
 import android.provider.Settings;
 import android.speech.RecognizerIntent;
@@ -24,9 +26,12 @@ import android.text.TextUtils;
 import android.util.DisplayMetrics;
 import android.util.Log;
 import android.view.View;
+import android.widget.ArrayAdapter;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.LinearLayout;
 import android.widget.SeekBar;
+import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -54,7 +59,9 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.lang.ref.WeakReference;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.Locale;
 
 public class WaveActivity extends AppCompatActivity {
@@ -66,6 +73,14 @@ public class WaveActivity extends AppCompatActivity {
     private static final int AUDIO_ENCODING = AudioFormat.ENCODING_PCM_16BIT;
     static final int AUDIO_SOURCE = MediaRecorder.AudioSource.MIC;
     private static final String FILE_NAME = "audio";
+    /** 录音保存配置（开关/路径/采样率/声道），退出再进自动恢复 */
+    private static final String SAVE_PREFS = "wave_prefs";
+    private static final String K_SAVE_ENABLED = "save_enabled";
+    private static final String K_SAVE_PATH = "save_path";
+    private static final String K_SAVE_TREE = "save_tree";
+    private static final String K_SAMPLE_RATE = "sample_rate";
+    private static final String K_CHANNELS = "channels";
+    private static final int[] SAMPLE_RATES = {8000, 16000, 44100, 48000};
 
     private static final int REQUEST_CODE_SPEECH_INPUT = 100;
     private static final int REQUEST_CODE_PICK_AUDIO = 102;
@@ -98,6 +113,12 @@ public class WaveActivity extends AppCompatActivity {
     private TextView mTimeCurrent;
     private TextView mTimeTotal;
     private TextView mGainLabel;
+    /** 保存到本地：复选框 + 路径/采样率/声道配置面板 */
+    private CheckBox mSaveChk;
+    private View mSaveConfig;
+    private TextView mSavePathText;
+    private Spinner mRateSpin;
+    private Spinner mChannelSpin;
     private boolean mPlaying;
     private boolean mSeeking;
     private float mPlaySpeed = 1f;
@@ -185,6 +206,13 @@ public class WaveActivity extends AppCompatActivity {
         mTimeCurrent = findViewById(R.id.tv_time_current);
         mTimeTotal = findViewById(R.id.tv_time_total);
         mGainLabel = findViewById(R.id.tv_gain);
+
+        mSaveChk = findViewById(R.id.chk_save_local);
+        mSaveConfig = findViewById(R.id.wave_save_config);
+        mSavePathText = findViewById(R.id.tv_save_path);
+        mRateSpin = findViewById(R.id.sp_sample_rate);
+        mChannelSpin = findViewById(R.id.sp_channels);
+        setupSaveOptions();
 
         if (mPlayToggleBtn != null) {
             mPlayToggleBtn.setOnClickListener(v -> togglePlayback());
@@ -303,6 +331,75 @@ public class WaveActivity extends AppCompatActivity {
                 }
             }
         });
+    }
+
+    private void setupSaveOptions() {
+        SharedPreferences sp = getSharedPreferences(SAVE_PREFS, MODE_PRIVATE);
+
+        ArrayAdapter<String> rateAdapter = new ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_item, rateLabels());
+        rateAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        mRateSpin.setAdapter(rateAdapter);
+        int rate = sp.getInt(K_SAMPLE_RATE, FREQUENCY);
+        for (int i = 0; i < SAMPLE_RATES.length; i++) {
+            if (SAMPLE_RATES[i] == rate) mRateSpin.setSelection(i);
+        }
+        mRateSpin.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(android.widget.AdapterView<?> parent, View view,
+                                       int position, long id) {
+                getSharedPreferences(SAVE_PREFS, MODE_PRIVATE).edit()
+                        .putInt(K_SAMPLE_RATE, SAMPLE_RATES[position]).apply();
+            }
+
+            @Override
+            public void onNothingSelected(android.widget.AdapterView<?> parent) { }
+        });
+
+        ArrayAdapter<String> channelAdapter = new ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_item,
+                new String[]{getString(R.string.channel_mono), getString(R.string.channel_stereo)});
+        channelAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        mChannelSpin.setAdapter(channelAdapter);
+        int channels = sp.getInt(K_CHANNELS, 1);
+        mChannelSpin.setSelection(channels == 2 ? 1 : 0);
+        mChannelSpin.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(android.widget.AdapterView<?> parent, View view,
+                                       int position, long id) {
+                getSharedPreferences(SAVE_PREFS, MODE_PRIVATE).edit()
+                        .putInt(K_CHANNELS, position == 1 ? 2 : 1).apply();
+            }
+
+            @Override
+            public void onNothingSelected(android.widget.AdapterView<?> parent) { }
+        });
+
+        findViewById(R.id.btn_pick_dir).setOnClickListener(v -> treeLauncher.launch(null));
+        findViewById(R.id.btn_dir_default).setOnClickListener(v -> {
+            sp.edit().remove(K_SAVE_TREE).putString(K_SAVE_PATH, "").apply();
+            updateSavePathText(true);
+        });
+        updateSavePathText(false);
+
+        boolean enabled = sp.getBoolean(K_SAVE_ENABLED, false);
+        mSaveChk.setChecked(enabled);
+        mSaveConfig.setVisibility(enabled ? View.VISIBLE : View.GONE);
+        mSaveChk.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            mSaveConfig.setVisibility(isChecked ? View.VISIBLE : View.GONE);
+            getSharedPreferences(SAVE_PREFS, MODE_PRIVATE).edit()
+                    .putBoolean(K_SAVE_ENABLED, isChecked).apply();
+        });
+    }
+
+    private static String[] rateLabels() {
+        String[] labels = new String[SAMPLE_RATES.length];
+        for (int i = 0; i < SAMPLE_RATES.length; i++) {
+            labels[i] = SAMPLE_RATES[i] >= 1000
+                    ? SAMPLE_RATES[i] / 1000 + " kHz"
+                    : SAMPLE_RATES[i] + " Hz";
+        }
+        return labels;
     }
 
     private void initVoiceInput() {
@@ -720,17 +817,42 @@ public class WaveActivity extends AppCompatActivity {
 
     @SuppressLint({"SetTextI18n", "MissingPermission"})
     public void startDrawWave() {
-        int bufSize = AudioRecord.getMinBufferSize(FREQUENCY, CHANNEL_CONFIGURATION, AUDIO_ENCODING);
-        AudioRecord audioRecord = new AudioRecord(AUDIO_SOURCE, FREQUENCY,
-                CHANNEL_CONFIGURATION, AUDIO_ENCODING, bufSize);
+        android.content.SharedPreferences sp = getSharedPreferences(SAVE_PREFS, MODE_PRIVATE);
+        boolean saveToFile = sp.getBoolean(K_SAVE_ENABLED, false);
+        int sampleRate = sp.getInt(K_SAMPLE_RATE, FREQUENCY);
+        int channels = sp.getInt(K_CHANNELS, 1);
+        int channelCfg = channels == 2
+                ? AudioFormat.CHANNEL_IN_STEREO : AudioFormat.CHANNEL_IN_MONO;
 
-        String dataDirectory = AppDataPaths.getRecordDir(this).getAbsolutePath() + File.separator;
+        int bufSize = AudioRecord.getMinBufferSize(sampleRate, channelCfg, AUDIO_ENCODING);
+        if (bufSize <= 0) {
+            // 参数组合不被设备支持时回落默认 16 kHz 单声道
+            sampleRate = FREQUENCY;
+            channels = 1;
+            channelCfg = CHANNEL_CONFIGURATION;
+            bufSize = AudioRecord.getMinBufferSize(sampleRate, channelCfg, AUDIO_ENCODING);
+        }
+        AudioRecord audioRecord = new AudioRecord(AUDIO_SOURCE, sampleRate,
+                channelCfg, AUDIO_ENCODING, bufSize);
+
+        String customPath = sp.getString(K_SAVE_PATH, "").trim();
+        String dataDirectory = customPath.isEmpty()
+                ? AppDataPaths.getRecordDir(this).getAbsolutePath() + File.separator
+                : (customPath.endsWith("/") || customPath.endsWith(File.separator)
+                ? customPath : customPath + File.separator);
         LocalFile.createDirectory(dataDirectory);
+        // 文件名带时间戳，多段录音互不覆盖
+        String fileName = FILE_NAME + "_"
+                + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
         mWaveCanvas = new WaveCanvas();
         mWaveCanvas.setBaseLine(mWaveView);
         // bufSize 为字节数，PCM_16BIT 下需转为 short 数量
-        mWaveCanvas.startRecording(audioRecord, bufSize / 2, mWaveView, FILE_NAME, dataDirectory,
-                msg -> true);
+        mWaveCanvas.startRecording(audioRecord, bufSize / 2, mWaveView, fileName, dataDirectory,
+                msg -> true, saveToFile, sampleRate, channels);
+        if (saveToFile) {
+            Toast.makeText(this, getString(R.string.wave_save_toast,
+                    dataDirectory + fileName + ".wav"), Toast.LENGTH_SHORT).show();
+        }
         // 实时分贝：WaveCanvas 已经换算成标准声压级（dB SPL），直接交给分贝卡片
         mWaveCanvas.setDecibelListener((db, peak) -> runOnUiThread(() -> {
             if (mDecibelView != null) mDecibelView.setLevel(db, peak);
@@ -754,6 +876,49 @@ public class WaveActivity extends AppCompatActivity {
     }
 
     // ---------- ActivityResult ----------
+
+    /** 目录选择器：授权持久化后把 tree URI 换算成物理路径供保存使用 */
+    private final ActivityResultLauncher<Uri> treeLauncher = registerForActivityResult(
+            new ActivityResultContracts.OpenDocumentTree(), uri -> {
+                if (uri == null) return;
+                String path = treeUriToPath(uri);
+                if (path == null) {
+                    Toast.makeText(this, R.string.wave_dir_unsupported, Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                getContentResolver().takePersistableUriPermission(uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                                | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                getSharedPreferences(SAVE_PREFS, MODE_PRIVATE).edit()
+                        .putString(K_SAVE_TREE, uri.toString())
+                        .putString(K_SAVE_PATH, path)
+                        .apply();
+                updateSavePathText(false);
+            });
+
+    /** primary:Music/Rec → /storage/emulated/0/Music/Rec；其余卷暂不支持（native 写文件需要真实路径） */
+    private static String treeUriToPath(Uri uri) {
+        String docId = DocumentsContract.getTreeDocumentId(uri);
+        if (docId == null) return null;
+        if ("primary".equals(docId)) return "/storage/emulated/0";
+        if (docId.startsWith("primary:")) {
+            return "/storage/emulated/0/" + docId.substring("primary:".length());
+        }
+        return null;
+    }
+
+    /** revealDefault=true 时展示默认目录的具体路径 */
+    private void updateSavePathText(boolean revealDefault) {
+        String path = getSharedPreferences(SAVE_PREFS, MODE_PRIVATE)
+                .getString(K_SAVE_PATH, "");
+        if (!TextUtils.isEmpty(path)) {
+            mSavePathText.setText(path);
+        } else if (revealDefault) {
+            mSavePathText.setText(AppDataPaths.getRecordDir(this).getAbsolutePath());
+        } else {
+            mSavePathText.setText(getString(R.string.wave_save_path_hint));
+        }
+    }
 
     private final ActivityResultLauncher<Intent> settingsLauncher = registerForActivityResult(
             new ActivityResultContracts.StartActivityForResult(),

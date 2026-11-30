@@ -416,6 +416,16 @@
     <string name="bt_send_failed">发送失败</string>
     <string name="bt_received">收到: %1$s</string>
     <string name="bt_disconnected">蓝牙连接断开: %1$s</string>
+    <string name="wave_save_local">存储配置</string>
+    <string name="wave_save_path_hint">默认目录</string>
+    <string name="wave_pick_dir">选择目录</string>
+    <string name="wave_last_dir">默认</string>
+    <string name="wave_dir_unsupported">仅支持主存储中的目录</string>
+    <string name="wave_sample_rate">采样率</string>
+    <string name="wave_channels">声道</string>
+    <string name="channel_mono">单声道</string>
+    <string name="channel_stereo">立体声</string>
+    <string name="wave_save_toast">录音将保存至 %1$s</string>
     <string name="pcm_format_title">PCM 音频格式</string>
     <string name="pcm_format_message">裸 PCM 没有文件头，请选择录制时的采样率与声道</string>
     <string name="audio_file_title">音频文件 · %1$s</string>

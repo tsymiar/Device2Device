@@ -15,34 +15,34 @@
 
 int FileUtils::MakeDirs(const char *fullPath)
 {
-    size_t len = strlen(fullPath) + 1;
-    char *pszDir = new char(len);
-    memcpy(pszDir, fullPath, len);
-    int iLen = strlen(pszDir);
+    size_t len = strlen(fullPath);
+    if (len == 0) {
+        return 0;
+    }
+    // 末尾可能补 '/'，再加上结尾 '\0'，缓冲必须比原路径长
+    std::vector<char> dir(len + 2, '\0');
+    memcpy(dir.data(), fullPath, len);
     if (access(fullPath, F_OK) == 0) {
         LOGI("fullPath '%s' already exist.", fullPath);
-        delete pszDir;
         return 1;
     }
-    if (pszDir[iLen - 1] != '\\' && pszDir[iLen - 1] != '/') {
-        pszDir[iLen] = '/';
-        pszDir[iLen + 1] = '\0';
+    if (dir[len - 1] != '\\' && dir[len - 1] != '/') {
+        dir[len] = '/';
+        len++;
     }
-    for (int i = 0; i <= iLen; i++) {
-        if (pszDir[i] == '\\' || pszDir[i] == '/') {
-            pszDir[i] = '\0';
-            int iRet = access(pszDir, 0);
-            if (iRet != 0) {
-                iRet = mkdir(pszDir, 0755);
-                if (iRet != 0) {
-                    delete pszDir;
-                    return -1;
-                }
+    for (size_t i = 0; i < len; i++) {
+        if (dir[i] == '\\' || dir[i] == '/') {
+            dir[i] = '\0';
+            // 跳过开头的空组件（绝对路径第一个字符就是 '/'）
+            if (strlen(dir.data()) > 0
+                && access(dir.data(), 0) != 0
+                && mkdir(dir.data(), 0755) != 0 && errno != EEXIST) {
+                LOGE("mkdir '%s' failed: %s", dir.data(), strerror(errno));
+                return -1;
             }
-            pszDir[i] = '/';
+            dir[i] = '/';
         }
     }
-    delete pszDir;
     return 0;
 }
 

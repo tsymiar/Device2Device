@@ -1,6 +1,7 @@
 #include <cstdarg>
 #include <cstring>
 #include <cstdio>
+#include <unistd.h>
 
 #ifndef LOG_TAG
 #define LOG_TAG "Pcm2Wav"
@@ -19,7 +20,7 @@ int writeShort(char *l, int s)
     char byte[2];
     byte[1] = (char) (s << 16 >> 24);
     byte[0] = (char) (s << 24 >> 24);
-    memset(l, s, 2);
+    memcpy(l, byte, 2);
     return 2;
 }
 
@@ -61,80 +62,108 @@ public:
         int AvgBytesPerSec;
     };
 
-    static char *getHeader(Content content)
+    // header 由调用方提供（44 字节），不再写进 1 字节的 static 数组
+    static char *getHeader(Content content, char *header)
     {
-        static char header[sizeof(WaveHeader)];
         memcpy(content.WavTag, wavTag, 4);
         memcpy(content.FileID, fileID, 4);
         memcpy(content.FmtHdrID, fmtHdrID, 4);
         memcpy(content.DataHdrID, dataHdrID, 4);
 
+        // writeX 返回本次写入字节数，必须累加游标；否则所有字段都写进头 8 字节互相覆盖
         int len = writeChars(header, content.FileID, 4);
-        len = writeInt(header + len, content.FileLen);
-        len = writeChars(header + len, content.WavTag, 4);
-        len = writeChars(header + len, content.FmtHdrID, 4);
-        len = writeInt(header + len, content.FmtHdrLen);
-        len = writeShort(header + len, content.FormatTag);
-        len = writeShort(header + len, content.Channels);
-        len = writeInt(header + len, content.SamplesPerSec);
-        len = writeInt(header + len, content.AvgBytesPerSec);
-        len = writeShort(header + len, content.BlockAlign);
-        len = writeShort(header + len, content.BitsPerSample);
-        len = writeChars(header + len, content.DataHdrID, 4);
+        len += writeInt(header + len, content.FileLen);
+        len += writeChars(header + len, content.WavTag, 4);
+        len += writeChars(header + len, content.FmtHdrID, 4);
+        len += writeInt(header + len, content.FmtHdrLen);
+        len += writeShort(header + len, content.FormatTag);
+        len += writeShort(header + len, content.Channels);
+        len += writeInt(header + len, content.SamplesPerSec);
+        len += writeInt(header + len, content.AvgBytesPerSec);
+        len += writeShort(header + len, content.BlockAlign);
+        len += writeShort(header + len, content.BitsPerSample);
+        len += writeChars(header + len, content.DataHdrID, 4);
         writeInt(header + len, content.DataHdrLen);
         return header;
     }
 
 };
 
-int convertAudioFiles(const char *from, const char *target)
+// PCM 数据流式拷贝，任意时长都不会爆栈；采样率/声道按录音配置写入 WAV 头
+int convertAudioFiles(const char *from, const char *target, int sampleRate, int channels)
 {
-    size_t len = 1024 * 1000;
-    char buf[len];
-    int PCMSize = 0;
-    WaveHeader::Content content{};
-    content.FileLen = PCMSize + (44 - 8);
-    content.FmtHdrLen = 16;
-    content.BitsPerSample = 16;
-    content.Channels = 1;
-    content.FormatTag = 0x0001;
-    content.SamplesPerSec = 16000;
-    content.BlockAlign = (short) (content.Channels * content.BitsPerSample / 8);
-    content.AvgBytesPerSec = content.BlockAlign * content.SamplesPerSec;
-    content.DataHdrLen = PCMSize;
-
-    //write header
-    size_t size = 44;
-    char *h = WaveHeader::getHeader(content);
-    if (h == nullptr) {
+    if (sampleRate <= 0 || channels <= 0) {
+        LOGE("invalid audio params: rate=%d ch=%d", sampleRate, channels);
         return -1;
     }
-    memcpy(buf, h, size);
-
-    //get data from stream
-    FILE *fp = fopen(from, "r");
-    if (fp == nullptr) {
+    // 只对父目录建目录；MakeDirs 逐级创建，若直接传文件路径会把文件名建成文件夹
+    std::string dirOf(target);
+    size_t slash = dirOf.find_last_of('/');
+    if (slash == std::string::npos) {
+        LOGE("invalid target '%s'", target);
+        return -4;
+    }
+    dirOf.resize(slash == 0 ? 1 : slash);
+    if (FileUtils::MakeDirs(dirOf.c_str()) < 0) {
+        LOGE("make dirs for '%s' failed", dirOf.c_str());
+        return -3;
+    }
+    // 清理历史上被误建为目录的同名项，避免 fopen("wb") 撞 EISDIR
+    rmdir(target);
+    FILE *fin = fopen(from, "rb");
+    if (fin == nullptr) {
         LOGE("can not load '%s' file!", from);
         return -2;
     }
-    int c;
-    while (EOF != (c = getc(fp))) {
-        memset(buf + size, c, 1);
-        size++;
+    fseek(fin, 0, SEEK_END);
+    long pcmSize = ftell(fin);
+    fseek(fin, 0, SEEK_SET);
+    if (pcmSize <= 0) {
+        fclose(fin);
+        LOGE("empty pcm '%s'", from);
+        return -2;
     }
-    fclose(fp);
 
-    //write data stream
-    FileUtils::MakeDirs(target);
-    fp = fopen(target, "w");
-    if (fp == nullptr) {
-        LOGE("can not load '%s' file!", target);
+    WaveHeader::Content content{};
+    content.FileLen = (int) (pcmSize + (44 - 8));
+    content.FmtHdrLen = 16;
+    content.BitsPerSample = 16;
+    content.Channels = (short) channels;
+    content.FormatTag = 0x0001;
+    content.SamplesPerSec = sampleRate;
+    content.BlockAlign = (short) (content.Channels * content.BitsPerSample / 8);
+    content.AvgBytesPerSec = content.BlockAlign * content.SamplesPerSec;
+    content.DataHdrLen = (int) pcmSize;
+
+    FILE *fout = fopen(target, "wb");
+    if (fout == nullptr) {
+        fclose(fin);
+        LOGE("can not open '%s' for write!", target);
         return -4;
     }
-    if (fwrite(buf, 1, size, fp)) {
-        LOGE("write[%zu] to target file '%s' failed.", size, target);
-        return -3;
+
+    char header[44];
+    WaveHeader::getHeader(content, header);
+    fwrite(header, 1, sizeof(header), fout);
+
+    char buf[65536];
+    size_t total = 0;
+    size_t n;
+    while ((n = fread(buf, 1, sizeof(buf), fin)) > 0) {
+        if (fwrite(buf, 1, n, fout) != n) {
+            LOGE("write to '%s' failed (disk full?)", target);
+            total = 0;
+            break;
+        }
+        total += n;
     }
-    fclose(fp);
-    return 0;
+    fclose(fin);
+
+    int stat = (total == (size_t) pcmSize) ? 0 : -5;
+    if (stat < 0) {
+        LOGE("pcm copy incomplete: %zu/%ld bytes", total, pcmSize);
+    }
+    fclose(fout);
+    LOGI("convertAudioFiles: %ld bytes -> '%s' (rate=%d ch=%d)", pcmSize, target, sampleRate, channels);
+    return stat;
 }

@@ -41,8 +41,12 @@ public class WaveCanvas {
     private boolean mIsRecording = false;// 录音线程控制标记
     private int mLineOff;//上下边距的距离
     private static final int RATE_X = 100;//控制多少帧取一帧
-    /** 麦克风采样率：抽稀后每秒 RATE_X 分之一的点进波形 */
-    private static final int SAMPLE_RATE = 16000;
+    /** 录音采样率：抽稀后每秒 RATE_X 分之一的点进波形，X 轴时间刻度也按它换算 */
+    private int mSampleRate = 16000;
+    /** 是否写文件：关闭时只画波形，不产生 pcm/wav */
+    private boolean mSaveToFile = false;
+    /** 录音声道数，写入 WAV 头 */
+    private int mChannels = 1;
     /** 1× 时一屏铺满的音频时长（秒），X 轴放大后这个窗口变短 = 细节更多 */
     private static final double WINDOW_SECONDS = 20.0;
     /** Y 轴（幅度）缩放范围：上限给到 20×，小信号才放得出来 */
@@ -99,11 +103,18 @@ public class WaveCanvas {
      * @param audioName   name
      */
     public void startRecording(AudioRecord audioRecord, int recBufSize, SurfaceView sfv, String audioName,
-                               String path, Callback callback) {
+                               String path, Callback callback, boolean saveToFile,
+                               int sampleRate, int channels) {
+        mSaveToFile = saveToFile;
+        mSampleRate = sampleRate > 0 ? sampleRate : 16000;
         mSavePcmPath = path + audioName + ".pcm";
         mSaveWavPath = path + audioName + ".wav";
-        new Thread(new WriteRunnable()).start();
-        mAudioTask = new PaintingTask(audioRecord, recBufSize, sfv, mPaint, callback);
+        if (saveToFile) {
+            // 先置写线程的存活标记再启动，否则线程首查时队列为空会直接退出
+            mIsWriting = true;
+            new Thread(new WriteRunnable()).start();
+        }
+        mAudioTask = new PaintingTask(audioRecord, recBufSize, sfv, mPaint, channels, callback);
         mAudioTask.execute();
     }
 
@@ -175,15 +186,17 @@ public class WaveCanvas {
         private final AudioRecord audioRecord;
         private final SurfaceView sfv;
         private final Paint mPaint;
+        private final int mChannels;
         private final Callback callback;
 
         PaintingTask(AudioRecord audioRecord, int recBufSize,
-                     SurfaceView sfv, Paint mPaint, Callback callback) {
+                     SurfaceView sfv, Paint mPaint, int channels, Callback callback) {
             this.audioRecord = audioRecord;
             this.recBufSize = recBufSize;
             this.sfv = sfv;
             mLineOff = ((WaveSurface) sfv).getLineOff();
             this.mPaint = mPaint;
+            this.mChannels = channels;
             this.callback = callback;
             inBuf.clear();
             mIsRecording = true;
@@ -225,7 +238,7 @@ public class WaveCanvas {
                         }
                     }
                     publishProgress();
-                    if (AudioRecord.ERROR_INVALID_OPERATION != readSize) {
+                    if (mSaveToFile && AudioRecord.ERROR_INVALID_OPERATION != readSize) {
                         synchronized (mWriteData) {
                             byte[] bys = new byte[readSize * 2];
                             //因为arm字节序问题，所以需要高低位交换
@@ -240,6 +253,7 @@ public class WaveCanvas {
                 }
                 mIsWriting = false;
             } catch (Throwable t) {
+                mIsWriting = false;
                 Message msg = new Message();
                 msg.arg1 = -2;
                 msg.obj = t.getMessage();
@@ -299,7 +313,7 @@ public class WaveCanvas {
         void simpleDraw(ArrayList<Short> buf, int mBaseLine) {
             int marginLeft = 20;
             // 每个采样点占多少像素：X 轴放大后一屏只画更短的一段音频，波形细节更多
-            double samplesPerSecond = SAMPLE_RATE / (double) RATE_X;
+            double samplesPerSecond = mSampleRate / (double) RATE_X;
             double windowSeconds = WINDOW_SECONDS / mZoomX;
             mDivider = (float) ((sfv.getWidth() - mMarginRight - marginLeft)
                     / (samplesPerSecond * windowSeconds));
@@ -428,7 +442,13 @@ public class WaveCanvas {
                     }
                 }
                 //将pcm格式转换成wav一个44字节的头信息
-                MediaWrapper.convertAudioFiles(mSavePcmPath, mSaveWavPath);
+                int ret = MediaWrapper.convertAudioFiles(mSavePcmPath, mSaveWavPath,
+                        mSampleRate, mChannels);
+                Log.i(TAG, "convertAudioFiles ret=" + ret + " wav=" + mSaveWavPath);
+                if (ret != 0) {
+                    // 转换失败时清掉空壳 pcm，避免留下误导性的半成品
+                    new File(mSavePcmPath).delete();
+                }
             } catch (Throwable t) {
                 Log.e(TAG, t.toString());
             } finally {
