@@ -42,7 +42,7 @@
             android:id="@+id/ep_ip"
             style="@style/FileMsgField"
             android:layout_width="0dp"
-            android:layout_height="40dp"
+            android:layout_height="36dp"
             android:layout_weight="2"
             android:inputType="textUri" />
 
@@ -50,7 +50,7 @@
             android:id="@+id/ep_port"
             style="@style/FileMsgField"
             android:layout_width="0dp"
-            android:layout_height="40dp"
+            android:layout_height="36dp"
             android:layout_marginStart="8dp"
             android:layout_weight="1"
             android:inputType="number" />

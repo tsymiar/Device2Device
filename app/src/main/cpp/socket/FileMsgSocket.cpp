@@ -379,6 +379,11 @@ void FileMsgSocket::setProgressCallback(ProgressCallback callback)
     m_progressCallback.set(std::move(callback));
 }
 
+void FileMsgSocket::setPullPathResolver(PullPathResolver resolver)
+{
+    m_pullPathResolver.set(std::move(resolver));
+}
+
 int FileMsgSocket::createServerSocket(unsigned short port)
 {
     int sock = socket(AF_INET, SOCK_STREAM, 0);
@@ -1350,15 +1355,30 @@ void FileMsgSocket::clientHandler(int sock, const std::string& clientIp, unsigne
 
             // ── 拉取模式：按 event 码区分 push/pull（二者 fileSize 都可能为 0）──
             if (header.event == FILE_EVT_REQUEST_PULL) {
-                // safeName 已剥掉路径成分，只允许取 savePath 下的普通文件
+                // safeName 已剥掉路径成分，先只认 savePath（inbox）下的普通文件
                 std::string filePath = normalizeDir(savePath()) + safeName;
 
                 FileHeader resp{};
                 fillHeader(resp, CMD_RESPONSE);
                 struct stat st {};
-                if (stat(filePath.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) {
+                bool found = stat(filePath.c_str(), &st) == 0 && S_ISREG(st.st_mode);
+                if (!found) {
+                    // inbox 未命中：Java 查公共目录，协议不变
+                    std::string resolved = m_pullPathResolver.resolve(safeName);
+                    if (!resolved.empty()) {
+                        struct stat resolvedSt {};
+                        if (stat(resolved.c_str(), &resolvedSt) == 0 && S_ISREG(resolvedSt.st_mode)) {
+                            filePath = resolved;
+                            st = resolvedSt;
+                            found = true;
+                            LOGI("%s pull fallback resolved: %s -> %s",
+                                 statusPrefix.c_str(), safeName.c_str(), filePath.c_str());
+                        }
+                    }
+                }
+                if (!found) {
                     LOGW("%s pull request rejected: %s not found (fd=%d)",
-                        statusPrefix.c_str(), filePath.c_str(), sock);
+                        statusPrefix.c_str(), safeName.c_str(), sock);
                     // 拒绝：不带 RESP_ACCEPT（旧端还认 fileSize=0 这个约定）
                     if (sendHeader(sock, resp) < 0) {
                         LOGE("%s sendHeader(pull reject) failed — closing", statusPrefix.c_str());

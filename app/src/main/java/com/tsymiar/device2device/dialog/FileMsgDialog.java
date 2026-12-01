@@ -97,6 +97,7 @@ public class FileMsgDialog extends DialogFragment {
     private CheckBox cbBackoff;
     private CheckBox cbBroadcast;                  // 接收端：是否对外广播信标
     private CheckBox cbDiscover;                   // 发送端：是否监听对端信标
+    private View manualEndpointPanel;              // 发送端：IP/端口 + Connect（发现设备时折叠）
     private LinearLayout discoverPeersList;        // 发送端：发现到的设备列表
     private TextView tvDiscoverEmpty;
     /** 发现到的设备：key = "ip:port"，value = {ip, port}，按发现顺序排 */
@@ -344,6 +345,9 @@ public class FileMsgDialog extends DialogFragment {
         View epSend = send.findViewById(R.id.endpoint_send);
         etIp = epSend.findViewById(R.id.ep_ip);
         etPort = epSend.findViewById(R.id.ep_port);
+        etIp.setHint(R.string.file_msg_peer_ip_placeholder);
+        etPort.setHint(R.string.file_msg_peer_port_placeholder);
+        manualEndpointPanel = send.findViewById(R.id.ll_manual_endpoint);
         etRemote = send.findViewById(R.id.et_file_trans_remote);
         tvFilePath = send.findViewById(R.id.tv_file_trans_path);
         btnSelect = send.findViewById(R.id.btn_file_trans_select);
@@ -908,29 +912,38 @@ public class FileMsgDialog extends DialogFragment {
         renderDiscoverPeers();
     }
 
-    /** 按当前发现结果重画列表：一台一行，点行直接连（与 Mac/Transfer 的 Client 面板一致） */
+    /** 重画发现列表：一台一行，点行直接连；有设备时收起手动地址区 */
     private void renderDiscoverPeers() {
         if (discoverPeersList == null) return;
         discoverPeersList.removeAllViews();
+        boolean hasPeers = !discoverPeers.isEmpty();
         if (tvDiscoverEmpty != null) {
-            tvDiscoverEmpty.setVisibility(discoverPeers.isEmpty() ? View.VISIBLE : View.GONE);
+            tvDiscoverEmpty.setVisibility(hasPeers ? View.GONE : View.VISIBLE);
+        }
+        if (manualEndpointPanel != null) {
+            manualEndpointPanel.setVisibility(hasPeers ? View.GONE : View.VISIBLE);
         }
         Context ctx = getContext();
         if (ctx == null) return;
+        String currentIp = etIp == null ? "" : etIp.getText().toString().trim();
+        String currentPort = etPort == null ? "" : etPort.getText().toString().trim();
         for (Map.Entry<String, String[]> entry : discoverPeers.entrySet()) {
             final String ip = entry.getValue()[0];
             final String port = entry.getValue()[1];
-            TextView row = new TextView(ctx);
-            row.setText(ip + ":" + port);
-            row.setTextSize(12);
-            row.setTextColor(ContextCompat.getColor(ctx, R.color.ui_text));
-            row.setSingleLine(true);
-            row.setPadding((int) dp(10), (int) dp(10), (int) dp(10), (int) dp(10));
-            row.setBackgroundResource(R.drawable.bg_lan_field);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            View row = LayoutInflater.from(ctx).inflate(R.layout.item_file_discover_peer,
+                    discoverPeersList, false);
+            ((TextView) row.findViewById(R.id.tv_peer_ip)).setText(ip);
+            ((TextView) row.findViewById(R.id.tv_peer_port))
+                    .setText(ctx.getString(R.string.file_msg_peer_port_label, port));
+            TextView state = row.findViewById(R.id.tv_peer_state);
+            boolean connectedHere = isConnected && ip.equals(currentIp) && port.equals(currentPort);
+            state.setText(connectedHere ? R.string.file_msg_peer_connected : R.string.file_msg_peer_connect);
+            state.setTextColor(ContextCompat.getColor(ctx,
+                    connectedHere ? R.color.ui_ok : R.color.ui_accent));
+            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) row.getLayoutParams();
             lp.topMargin = (int) dp(6);
             row.setLayoutParams(lp);
+            row.setActivated(connectedHere);
             row.setOnClickListener(v -> connectToPeer(ip, port));
             discoverPeersList.addView(row);
         }
@@ -990,6 +1003,7 @@ public class FileMsgDialog extends DialogFragment {
         if (etRemote != null) etRemote.setEnabled(!isBusy);
         // 服务端起停会带动广播线程，开关状态跟着 native 走
         syncSwitchesFromNative();
+        renderDiscoverPeers();   // 刷新「已连接」标记
     }
 
     /** 顶部状态卡片：一个圆点 + 一行文字，别让"服务端在跑/已连接/传输中"只藏在日志里。

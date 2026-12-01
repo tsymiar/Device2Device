@@ -24,7 +24,7 @@
             android:id="@+id/btn_file_trans_server"
             style="@style/FileMsgButtonFilled"
             android:layout_width="match_parent"
-            android:layout_height="40dp"
+            android:layout_height="36dp"
             android:layout_marginTop="12dp"
             android:text="@string/file_msg_start_server" />
 

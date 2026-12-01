@@ -18,6 +18,7 @@ public class MarketWidgetApp extends Application {
     @Override
     public void onCreate() {
         super.onCreate();
+        com.tsymiar.device2device.utils.FileMsgStore.init(this);
         BroadcastReceiver receiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {

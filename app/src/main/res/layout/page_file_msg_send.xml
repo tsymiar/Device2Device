@@ -15,11 +15,27 @@
         android:paddingTop="12dp"
         android:paddingBottom="12dp">
 
-        <include
-            android:id="@+id/endpoint_send"
-            layout="@layout/layout_file_msg_endpoint"
+        <!-- 发现到设备时整块折叠 -->
+        <LinearLayout
+            android:id="@+id/ll_manual_endpoint"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content" />
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <include
+                android:id="@+id/endpoint_send"
+                layout="@layout/layout_file_msg_endpoint"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_file_trans_connect"
+                style="@style/FileMsgButtonFilled"
+                android:layout_width="match_parent"
+                android:layout_height="36dp"
+                android:layout_marginTop="8dp"
+                android:text="@string/file_msg_connect" />
+        </LinearLayout>
 
         <!-- LAN 自动发现：与 Mac/Transfer 的 Client 面板一致，点列表里的设备直接连 -->
         <LinearLayout
@@ -59,14 +75,6 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical" />
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btn_file_trans_connect"
-            style="@style/FileMsgButtonFilled"
-            android:layout_width="match_parent"
-            android:layout_height="40dp"
-            android:layout_marginTop="12dp"
-            android:text="@string/file_msg_connect" />
 
         <!-- 连接成功后才展开：文件选择 + 发送/断开 + 取消/删除半截文件 -->
         <LinearLayout
@@ -182,7 +190,7 @@
                 android:id="@+id/et_file_trans_remote"
                 style="@style/FileMsgField"
                 android:layout_width="0dp"
-                android:layout_height="40dp"
+                android:layout_height="36dp"
                 android:layout_weight="1"
                 android:hint="@string/file_msg_remote_hint"
                 android:inputType="text" />
@@ -191,7 +199,7 @@
                 android:id="@+id/btn_file_trans_pull"
                 style="@style/FileMsgButtonOutline"
                 android:layout_width="wrap_content"
-                android:layout_height="40dp"
+                android:layout_height="36dp"
                 android:layout_marginStart="8dp"
                 android:text="@string/file_msg_pull" />
         </LinearLayout>

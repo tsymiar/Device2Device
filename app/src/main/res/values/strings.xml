@@ -39,8 +39,10 @@
 
     <!-- ===== 文件传输对话框（dialog_file_msg.xml）===== -->
     <string name="file_msg_title">File Message</string>
-    <string name="file_msg_ip_hint">IP Address</string>
-    <string name="file_msg_port_hint">Port</string>
+    <string name="file_msg_ip_hint">对端 IP</string>
+    <string name="file_msg_port_hint">对端端口</string>
+    <string name="file_msg_peer_ip_placeholder">192.168.1.2</string>
+    <string name="file_msg_peer_port_placeholder">8800</string>
     <!-- 默认值不是文案，不参与翻译 -->
     <string name="file_msg_default_ip" translatable="false">192.168.1.1</string>
     <string name="file_msg_default_port" translatable="false">8800</string>
@@ -62,6 +64,9 @@
     <string name="file_msg_discover">局域网设备</string>
     <string name="file_msg_discover_toggle">Discover on LAN</string>
     <string name="file_msg_discover_empty">未发现设备 · 需对方开启广播，且与本机同一网段</string>
+    <string name="file_msg_peer_connect">连接 ›</string>
+    <string name="file_msg_peer_connected">已连接</string>
+    <string name="file_msg_peer_port_label">端口 %1$s</string>
     <string name="file_msg_share_pick">选择设备分享</string>
     <string name="file_msg_share_waiting">监听中，等待对端广播…</string>
     <string name="file_msg_share_tap">点一台设备发送</string>
@@ -165,7 +170,7 @@
     <string name="received">显示接收数据</string>
     <string name="entry">点击进入</string>
     <string name="file_provider_authority" translatable="false">com.tsymiar.device2device.fileprovider</string>
-    <string name="sdcard_device2device">数据将存于Device2Device目录下</string>
+    <string name="sdcard_device2device">数据将保存至Device2Device目录下</string>
     <string name="ill_reply">请输入你要说的话,我应该会很快回复的。</string>
     <string name="msg">请输入要发送的消息</string>
     <string name="pkg">📎</string>

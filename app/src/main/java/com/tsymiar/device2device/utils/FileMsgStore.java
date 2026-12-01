@@ -2,14 +2,17 @@ package com.tsymiar.device2device.utils;
 
 import android.Manifest;
 import android.content.ContentResolver;
+import android.content.ContentUris;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
 import android.provider.MediaStore;
+import android.text.TextUtils;
 import android.util.Log;
 
 import androidx.core.content.ContextCompat;
@@ -60,11 +63,75 @@ public final class FileMsgStore {
         return Environment.DIRECTORY_DOWNLOADS + "/" + SAVE_SUBDIR;
     }
 
+    private static Context sApp;
+
+    /** 注入 Application Context，供 native 回调查公共目录 */
+    public static void init(Context ctx) {
+        if (ctx != null) sApp = ctx.getApplicationContext();
+    }
+
     /** 把 native 的保存路径指到 inbox（服务端收文件靠它落盘） */
     public static String applySavePath(Context ctx) {
         File dir = inboxDir(ctx);
         NetworkWrapper.setFileSavePath(dir.getAbsolutePath());
         return dir.getAbsolutePath();
+    }
+
+    /** 拉取回退：先 inbox，再按文件名查公共目录；native 线程调用 */
+    public static String resolveForPull(String name) {
+        if (sApp == null || TextUtils.isEmpty(name)) return null;
+
+        File inbox = new File(inboxDir(sApp), name);
+        if (inbox.isFile() && inbox.canRead()) return inbox.getAbsolutePath();
+
+        String[] projection = { MediaStore.MediaColumns._ID, "_data" };
+        String selection = MediaStore.MediaColumns.DISPLAY_NAME + "=? AND "
+                + MediaStore.MediaColumns.RELATIVE_PATH + "=?";
+        Cursor cursor = sApp.getContentResolver().query(
+                MediaStore.Downloads.EXTERNAL_CONTENT_URI, projection,
+                selection, new String[]{name, publicDir()}, null);
+        if (cursor == null) return null;
+        try {
+            while (cursor.moveToNext()) {
+                String data = cursor.getString(cursor.getColumnIndexOrThrow("_data"));
+                if (!TextUtils.isEmpty(data)) {
+                    File direct = new File(data);
+                    if (direct.isFile() && direct.canRead()) return direct.getAbsolutePath();
+                }
+                long id = cursor.getLong(cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID));
+                Uri uri = ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, id);
+                String staged = stageFromUri(sApp, name, uri);
+                if (staged != null) return staged;
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "resolve pull path failed: " + e.getMessage());
+        } finally {
+            cursor.close();
+        }
+        return null;
+    }
+
+    /** _data 不可读时复制到私有 pull-cache 再返回路径 */
+    private static String stageFromUri(Context ctx, String name, Uri uri) {
+        File dir = new File(ctx.getFilesDir(), "pull-cache");
+        if (!dir.exists() && !dir.mkdirs()) return null;
+        File dest = new File(dir, name);
+        File tmp = new File(dir, ".tmp-" + System.nanoTime() + "-" + name);
+        try (InputStream in = ctx.getContentResolver().openInputStream(uri);
+             FileOutputStream out = new FileOutputStream(tmp)) {
+            if (in == null) return null;
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            out.flush();
+            if (dest.exists() && !dest.delete()) return null;
+            if (!tmp.renameTo(dest)) return null;
+            return dest.getAbsolutePath();
+        } catch (Exception e) {
+            Log.w(TAG, "stage pull file failed: " + e.getMessage());
+            tmp.delete();
+            return null;
+        }
     }
 
     public interface Callback {

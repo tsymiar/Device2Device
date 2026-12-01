@@ -63,6 +63,9 @@ static constexpr uint8_t FILE_EVT_SEND_START = 7;         // 发送被对端接�
 using ProgressCallback = std::function<void(uint64_t current, uint64_t total,
                                             const std::string& status, uint8_t event)>;
 
+// 拉取回退：inbox 未命中时由 Java 解析公共目录路径
+using PullPathResolver = std::function<std::string(const std::string&)>;
+
 // setter 与工作线程并发时用 shared_ptr 快照，避免 std::function 在被替换析构的同时被调用
 class ThreadSafeProgressCallback {
 public:
@@ -88,6 +91,30 @@ private:
     }
     mutable std::mutex m_mutex;
     std::shared_ptr<ProgressCallback> m_cb;
+};
+
+// 同上，用 shared_ptr 快照防并发替换
+class ThreadSafePullResolver {
+public:
+    void set(PullPathResolver cb)
+    {
+        auto next = cb ? std::make_shared<PullPathResolver>(std::move(cb)) : nullptr;
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_cb = std::move(next);
+    }
+    std::string resolve(const std::string& name) const
+    {
+        std::shared_ptr<PullPathResolver> cb;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            cb = m_cb;
+        }
+        return (cb && *cb) ? (*cb)(name) : std::string();
+    }
+
+private:
+    mutable std::mutex m_mutex;
+    std::shared_ptr<PullPathResolver> m_cb;
 };
 
 // 客户端会话结构 - 管理每个客户端的文件接收状态
@@ -204,6 +231,7 @@ public:
     // 文件接收
     void setSavePath(const std::string& path);
     void setProgressCallback(ProgressCallback callback);
+    void setPullPathResolver(PullPathResolver resolver);
 
     // ENOTCONN 重试策略：true = 指数退避（16 次、10ms 起翻倍）；false = 3 次固定 20ms 宽限
     void setBackoffEnabled(bool enabled);
@@ -314,6 +342,7 @@ private:
     unsigned short m_serverPort;
 
     ThreadSafeProgressCallback m_progressCallback;
+    ThreadSafePullResolver m_pullPathResolver;
 
     ClientSessionMgr m_sessionMgr;
 };

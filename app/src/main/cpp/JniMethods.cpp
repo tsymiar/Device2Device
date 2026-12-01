@@ -584,11 +584,48 @@ static std::atomic<bool> g_fileDiscoveryEnabled(true);
 
 void FileMsgProgressCallback(uint64_t current, uint64_t total,
                              const std::string& status, uint8_t event);
+extern int JVM_Attach();
+
+// 拉取回退：native 线程调 Java 查路径，文件仍由 native 打开
+static std::string resolvePullPathFromJava(const std::string& name) {
+    int attached = JVM_Attach();
+    if (attached < 0) return {};
+    JNIEnv* env = nullptr;
+    if (g_jniJVM == nullptr
+        || g_jniJVM->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK
+        || env == nullptr) {
+        if (attached == 1) g_jniJVM->DetachCurrentThread();
+        return {};
+    }
+    std::string result;
+    jclass cls = env->FindClass("com/tsymiar/device2device/utils/FileMsgStore");
+    if (cls != nullptr) {
+        jmethodID mid = env->GetStaticMethodID(cls, "resolveForPull",
+                                               "(Ljava/lang/String;)Ljava/lang/String;");
+        if (mid != nullptr) {
+            jstring jname = env->NewStringUTF(name.c_str());
+            auto jpath = static_cast<jstring>(env->CallStaticObjectMethod(cls, mid, jname));
+            if (env->ExceptionCheck()) {
+                env->ExceptionClear();
+            } else if (jpath != nullptr) {
+                result = Jstring2Cstring(env, jpath);
+            }
+            if (jpath != nullptr) env->DeleteLocalRef(jpath);
+            env->DeleteLocalRef(jname);
+        }
+        env->DeleteLocalRef(cls);
+    } else {
+        env->ExceptionClear();
+    }
+    if (attached == 1) g_jniJVM->DetachCurrentThread();
+    return result;
+}
 
 // 新建引擎时把缓存的落盘路径 / 退避开关一并套上，避免各处重复
 static FileMsgSocket* newFileMsg() {
     FileMsgSocket* p = new FileMsgSocket();
     p->setProgressCallback(FileMsgProgressCallback);
+    p->setPullPathResolver(resolvePullPathFromJava);
     if (!g_fileSavePath.empty()) {
         p->setSavePath(g_fileSavePath);
     }
