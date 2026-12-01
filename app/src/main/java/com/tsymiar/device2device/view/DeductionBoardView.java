@@ -87,6 +87,13 @@ public class DeductionBoardView extends View {
 
     /** 竖屏多行文本行距系数：黑体默认行距对中文偏紧 */
     private static final float PORTRAIT_LINE_SPACING = 1.12f;
+    /** 竖屏字号档位 */
+    private static final float P_BODY_S = 0.52f;
+    private static final float P_HINT_S = 0.44f;
+    private static final float P_CHIP_S = 0.5f;
+    /** 竖屏间距档位（逻辑 px） */
+    private static final float P_HEAD_GAP = 38f;
+    private static final float P_SECTION_GAP = 40f;
 
     // 竖屏布局常量（逻辑画布 640 宽）
     private static final float P_L = 24f, P_R = 616f;
@@ -95,11 +102,11 @@ public class DeductionBoardView extends View {
     private static final float P_LIB_Y = 140f; // 样本库标题基线，须在裁剪起点之下
     private static final float P_CARD_W = P_R - P_L;
     private static final float P_CARD_Y0 = P_LIB_Y + 28f; // 卡片条顶 y
-    private static final float P_CARD_H = 134f;
+    private static final float P_CARD_H = 126f;
     private static final float P_CARD_GAP = 10f;
     /** 小节标题字号：卡片下沿留白要按它的上升部算，写死数值会顶住 */
     private static final float P_SECTION_TITLE_S = 0.72f;
-    private static final float P_CARD_GAP_V = 24f;
+    private static final float P_CARD_GAP_V = 20f;
 
     // 横屏样本库：底部横向卡片条（结果区铺底时隐藏）
     private static final float L_SHELF_X0 = -0.95f, L_SHELF_X1 = 0.45f;
@@ -108,7 +115,7 @@ public class DeductionBoardView extends View {
     private static final float L_SHELF_GAP = 8f;
 
     private static final float P_BAR_L = 130f, P_BAR_W = 300f;
-    private static final float P_SLOT_H = 112f, P_SLOT_GAP = 16f;
+    private static final float P_SLOT_H = 104f, P_SLOT_GAP = 14f;
     private static final float P_SCROLL_TOP = 94f; // 滚动区裁剪起点（关系行下沿）
 
     public DeductionBoardView(Context context) {
@@ -366,7 +373,7 @@ public class DeductionBoardView extends View {
             drawRectP(c, cx, P_REL_Y, P_CHIP_W, P_CHIP_H, GameUi.withAlpha(rc, mSelectedRelation == i ? 60 : 20), true);
             drawRectP(c, cx, P_REL_Y, P_CHIP_W, P_CHIP_H, rc, false);
             // 必须居中：左对齐会顶出圆角框
-            drawTextCentered(c, cx, P_CHIP_W, baselineInBox(P_REL_Y, P_CHIP_H, 0.46f), rels[i], rc, 0.46f);
+            drawTextCentered(c, cx, P_CHIP_W, baselineInBox(P_REL_Y, P_CHIP_H, P_CHIP_S), rels[i], rc, P_CHIP_S);
         }
 
         mScrollMax = Math.max(0, mContentEnd - visH + 80);
@@ -382,8 +389,8 @@ public class DeductionBoardView extends View {
         py = renderPortraitSliders(c, py);
         py = renderPortraitSlots(c, py);
         py = renderPortraitSpirits(c, py);
-        // 与上方声灵/槽区拉开距离
-        py += 72;
+        // 段间留白
+        py += P_SECTION_GAP;
         py = renderPortraitFragments(c, py);
         py = renderPortraitDeviation(c, py);
         py = renderPortraitTip(c, py);
@@ -401,12 +408,12 @@ public class DeductionBoardView extends View {
             mPaint.setStrokeWidth(2f);
             c.drawLine(mDragStartX, mDragStartY, mDragX, mDragY, mPaint);
             drawText(c, mDragX + 10, mDragY, "▶ " + smp.name,
-                    GameUi.withAlpha(smp.color(), 200), 0.5f);
+                    GameUi.withAlpha(smp.color(), 200), P_BODY_S);
         }
     }
 
     private float renderPortraitSamples(Canvas c, float py) {
-        drawTitle(c, P_L, py, "声纹样本库", Color.rgb(0, 200, 255), 0.85f);
+        drawTitle(c, P_L, py, "声纹样本库", Color.rgb(0, 200, 255), P_SECTION_TITLE_S);
         List<DeductionData.DeductionSample> samples = mEngine.samples();
         int n = samples.size();
         if (n <= 0) return P_LIB_Y + 56;
@@ -424,37 +431,37 @@ public class DeductionBoardView extends View {
         DeductionData.Proposition p = mEngine.currentProposition();
         if (p == null) return py;
         drawTitle(c, P_L, py, "待验证命题", Color.rgb(255, 210, 100), P_SECTION_TITLE_S);
-        py += 40;
+        py += P_HEAD_GAP;
         int w = (int) (P_R - P_L - 20);
-        int n = wrappedLineCount(p.text, 0.5f, w);
-        drawTextWrapped(c, P_L, py, p.text, Color.rgb(230, 210, 170), 0.5f, w);
-        py += n * lineHeight(0.5f) + 24;
+        int n = wrappedLineCount(p.text, P_BODY_S, w);
+        drawTextWrapped(c, P_L, py, p.text, Color.rgb(230, 210, 170), P_BODY_S, w);
+        py += n * lineHeight(P_BODY_S) + P_SECTION_GAP;
         return py;
     }
 
     private float renderPortraitSliders(Canvas c, float py) {
         if (mChapter < 1) return py;
-        drawTitle(c, P_L, py, "陈远山动机锚定偏差", Color.rgb(180, 160, 200), 0.6f);
+        drawTitle(c, P_L, py, "陈远山动机锚定偏差", Color.rgb(180, 160, 200), P_SECTION_TITLE_S);
         // 标题与标签都有 descent，间距不足会重叠
-        py += 50;
+        py += P_HEAD_GAP + 12f;
         mGreedY = py;
         drawText(c, P_L, py - 22, String.format("贪婪 %d%%", (int) (mGreed * 100)),
-                Color.rgb(255, 150, 80), 0.5f);
+                Color.rgb(255, 150, 80), P_BODY_S);
         drawRectP(c, P_BAR_L, py - 6, P_BAR_W, 12, Color.argb(180, 40, 40, 60), true);
         drawRectP(c, P_BAR_L, py - 6, P_BAR_W * mGreed, 12, Color.argb(220, 255, 150, 80), true);
-        py += 48;
+        py += 42;
         mFearY = py;
         drawText(c, P_L, py - 22, String.format("恐惧 %d%%", (int) (mFear * 100)),
-                Color.rgb(150, 160, 255), 0.5f);
+                Color.rgb(150, 160, 255), P_BODY_S);
         drawRectP(c, P_BAR_L, py - 6, P_BAR_W, 12, Color.argb(180, 40, 40, 60), true);
         drawRectP(c, P_BAR_L, py - 6, P_BAR_W * mFear, 12, Color.argb(220, 150, 160, 255), true);
-        py += 44;
+        py += P_SECTION_GAP;
         return py;
     }
 
     private float renderPortraitSlots(Canvas c, float py) {
-        drawTitle(c, P_L, py, "三槽：拖拽样本至此", Color.rgb(0, 220, 200), 0.72f);
-        py += 40;
+        drawTitle(c, P_L, py, "三槽：拖拽样本至此", Color.rgb(0, 220, 200), P_SECTION_TITLE_S);
+        py += P_HEAD_GAP;
         mSlotsY0 = py;
         // 文字区左右各留 16，居中后不会顶到边框
         float boxX = P_L + 16;
@@ -465,23 +472,23 @@ public class DeductionBoardView extends View {
             drawRectP(c, P_L, sy, P_R - P_L, P_SLOT_H, Color.argb(160, 15, 20, 35), true);
             int bc = (mDragging && mSelectedSample >= 0) ? Color.rgb(0, 220, 200) : Color.argb(80, 60, 90, 130);
             drawRectP(c, P_L, sy, P_R - P_L, P_SLOT_H, bc, false);
-            drawTextCentered(c, boxX, boxW, sy + 30, String.format("槽%d：%s", i + 1, names[i]),
-                    Color.argb(170, 150, 180, 210), 0.58f);
+            drawTextCentered(c, boxX, boxW, sy + 28, String.format("槽%d：%s", i + 1, names[i]),
+                    Color.argb(170, 150, 180, 210), P_BODY_S);
             DeductionData.DeductionSlot slot = mSlots[i];
             if (slot.sampleId >= 0) {
                 DeductionData.DeductionSample s = mEngine.findSample(slot.sampleId);
                 if (s != null) {
-                    drawTextCentered(c, boxX, boxW, sy + 66, "-> " + s.name, s.color(), 0.7f);
+                    drawTextCentered(c, boxX, boxW, sy + 62, "-> " + s.name, s.color(), 0.7f);
                     String act = String.format("动作：%s   锚点：%s", slot.action.label(), slot.anchor.label());
-                    drawTextCentered(c, boxX, boxW, sy + 98, act, Color.argb(160, 180, 200, 220), 0.52f);
+                    drawTextCentered(c, boxX, boxW, sy + 90, act, Color.argb(160, 180, 200, 220), P_BODY_S);
                 }
             } else {
-                drawTextCentered(c, boxX, boxW, sy + 66, "（拖拽样本到此处）",
-                        Color.argb(120, 80, 100, 130), 0.5f);
+                drawTextCentered(c, boxX, boxW, sy + 62, "（拖拽样本到此处）",
+                        Color.argb(120, 80, 100, 130), P_BODY_S);
             }
         }
         // 尾距须大于小节标题的上升部，否则「声灵」会顶进槽 3
-        return py + 3 * (P_SLOT_H + P_SLOT_GAP) - P_SLOT_GAP + 52;
+        return py + 3 * (P_SLOT_H + P_SLOT_GAP) - P_SLOT_GAP + P_SECTION_GAP;
     }
 
     private float renderPortraitSpirits(Canvas c, float py) {
@@ -493,22 +500,22 @@ public class DeductionBoardView extends View {
                 || (mChapter == 4 && !chapterSpiritKinds().isEmpty());
         if (!any && !hasChips) return py;
         drawTitle(c, P_L, py, "声灵", Color.rgb(200, 180, 255), P_SECTION_TITLE_S);
-        py += 40;
+        py += P_HEAD_GAP;
         for (DeductionData.SpiritInfo sp : mEngine.spirits()) {
             if (sp.affinity <= 0.0f) continue;
             drawCircleP(c, P_L + 8, py - 12, 8, sp.color());
             String line = sp.name + "  好感 " + (int) (sp.affinity * 100) + "%"
                     + (sp.manifested ? "  ·已显形" : "");
-            drawText(c, P_L + 24, py, line, sp.color(), 0.54f);
-            py += 36;
+            drawText(c, P_L + 24, py, line, sp.color(), P_BODY_S);
+            py += 32;
             if (mEngine.isSpiritBacklashing(sp.kind)) {
                 int a = (int) ((0.5f + 0.3f * (float) Math.sin(nowSec() * 4.0)) * 255);
                 drawText(c, P_L + 24, py, "⚠ " + mEngine.spiritBacklashText(sp.kind),
-                        Color.argb(a, 255, 100, 100), 0.46f);
-                py += lineHeight(0.46f) + 8;
+                        Color.argb(a, 255, 100, 100), P_HINT_S);
+                py += lineHeight(P_HINT_S) + 8;
             }
         }
-        float chipH = 44f, gap = 8f;
+        float chipH = 40f, gap = 8f;
         if (mChapter == 3) {
             DeductionData.ContractSpirit[] cs = {
                     DeductionData.ContractSpirit.Mirror,
@@ -524,12 +531,12 @@ public class DeductionBoardView extends View {
                 drawRectP(c, cx, py, cw, chipH,
                         GameUi.withAlpha(border, done ? 26 : 46), true);
                 drawRectP(c, cx, py, cw, chipH, GameUi.withAlpha(border, done ? 90 : 255), false);
-                drawTextCentered(c, cx, cw, baselineInBox(py, chipH, 0.54f), label,
-                        GameUi.withAlpha(border, done ? 120 : 255), 0.54f);
+                drawTextCentered(c, cx, cw, baselineInBox(py, chipH, P_CHIP_S), label,
+                        GameUi.withAlpha(border, done ? 120 : 255), P_CHIP_S);
                 mChips.add(new Chip(cx, py, cw, chipH,
                         done ? 0 : CHIP_CONTRACT_BASE + cs[i].ordinal()));
             }
-            py += chipH + 10;
+            py += chipH + 8;
         }
         if (mChapter == 4) {
             List<DeductionData.SpiritKind> kinds = chapterSpiritKinds();
@@ -541,12 +548,12 @@ public class DeductionBoardView extends View {
                     float cx = P_L + i * (cw + gap);
                     drawRectP(c, cx, py, cw, chipH, GameUi.withAlpha(Color.rgb(180, 150, 220), 46), true);
                     drawRectP(c, cx, py, cw, chipH, Color.rgb(180, 150, 220), false);
-                    drawTextCentered(c, cx, cw, baselineInBox(py, chipH, 0.54f),
+                    drawTextCentered(c, cx, cw, baselineInBox(py, chipH, P_CHIP_S),
                             "释放·" + sp.name, Color.rgb(200, 180, 240),
-                            fitScale("释放·" + sp.name, 0.54f, cw - 8f));
+                            fitScale("释放·" + sp.name, P_CHIP_S, cw - 8f));
                     mChips.add(new Chip(cx, py, cw, chipH, CHIP_RELEASE_BASE + kind.ordinal()));
                 }
-                py += chipH + 10;
+                py += chipH + 8;
             }
         }
         return renderChipStatusP(c, py) + 8;
@@ -559,8 +566,8 @@ public class DeductionBoardView extends View {
         float t = nowSec();
         drawTitle(c, P_L, py, String.format("灵魂碎片 %d/%d",
                         mEngine.collectedSoulFragmentCount(), total),
-                Color.rgb(255, 220, 120), 0.6f);
-        py += 38;
+                Color.rgb(255, 220, 120), P_SECTION_TITLE_S);
+        py += P_HEAD_GAP;
         // 铺满左右边距，数量变化时自动均分
         float ph = 18f, pgap = 8f;
         float pw = (P_R - P_L - pgap * (total - 1)) / total;
@@ -578,8 +585,8 @@ public class DeductionBoardView extends View {
         if (mEngine.allSoulFragmentsCollected()) {
             int a = (int) ((0.5f + 0.4f * (float) Math.sin(t * 2.0)) * 255);
             drawText(c, P_L, py, "碎片拼合成一张脸——那是林薇母亲的最终模样。",
-                    Color.argb(a, 255, 230, 150), 0.52f);
-            py += 34;
+                    Color.argb(a, 255, 230, 150), P_BODY_S);
+            py += 30;
         }
         return py;
     }
@@ -587,54 +594,54 @@ public class DeductionBoardView extends View {
     private float renderPortraitDeviation(Canvas c, float py) {
         DeductionData.DeviationEnergy dev = mEngine.deviation();
         drawTitle(c, P_L, py, String.format("偏差能量 %d%%", (int) (dev.amount * 100)),
-                Color.argb(200, 180, 160, 255), 0.6f);
-        py += 40;
+                Color.argb(200, 180, 160, 255), P_SECTION_TITLE_S);
+        py += P_HEAD_GAP;
         // 全宽条与左右边距对齐，避免左端缩进
         drawRectP(c, P_L, py - 6, P_R - P_L, 12, Color.argb(180, 40, 40, 60), true);
         drawRectP(c, P_L, py - 6, (P_R - P_L) * dev.amount, 12, Color.argb(220, 180, 160, 255), true);
         py += 30;
         if (dev.overloaded) {
             int a = (int) ((0.5f + 0.5f * (float) Math.sin(nowSec() * 1.5)) * 220);
-            drawText(c, P_L, py, "「你听，世界正在听你。」", Color.argb(a, 255, 255, 255), 0.58f);
-            py += 40;
+            drawText(c, P_L, py, "「你听，世界正在听你。」", Color.argb(a, 255, 255, 255), P_BODY_S);
+            py += P_SECTION_GAP;
         }
         return py;
     }
 
     private float renderPortraitTip(Canvas c, float py) {
         String tip = "长按样本锁存 | 点槽左半切动作 右半切锚点 | 长按槽清空";
-        // 窄屏不缩字号，按全宽折行
+        // 次要提示，按全宽折行
         int w = (int) (P_R - P_L);
-        int n = wrappedLineCount(tip, 0.5f, w);
-        drawTextWrapped(c, P_L, py, tip, Color.argb(140, 100, 130, 160), 0.5f, w);
-        return py + n * lineHeight(0.5f) + 16;
+        int n = wrappedLineCount(tip, P_HINT_S, w);
+        drawTextWrapped(c, P_L, py, tip, Color.argb(140, 100, 130, 160), P_HINT_S, w);
+        return py + n * lineHeight(P_HINT_S) + 16f;
     }
 
     private float renderPortraitResult(Canvas c, float py) {
         int w = (int) (P_R - P_L - 20);
-        drawTitle(c, P_L, py, "推演结果", Color.rgb(0, 220, 160), 0.72f);
-        py += 40;
-        int n1 = wrappedLineCount(mLastResult.audioDescription, 0.5f, w);
-        drawTextWrapped(c, P_L, py, mLastResult.audioDescription, Color.rgb(160, 220, 200), 0.5f, w);
-        py += n1 * lineHeight(0.5f) + 16;
-        int n2 = wrappedLineCount(mLastResult.logicInference, 0.5f, w);
-        drawTextWrapped(c, P_L, py, mLastResult.logicInference, Color.rgb(200, 200, 220), 0.5f, w);
-        py += n2 * lineHeight(0.5f) + 16;
+        drawTitle(c, P_L, py, "推演结果", Color.rgb(0, 220, 160), P_SECTION_TITLE_S);
+        py += P_HEAD_GAP;
+        int n1 = wrappedLineCount(mLastResult.audioDescription, P_BODY_S, w);
+        drawTextWrapped(c, P_L, py, mLastResult.audioDescription, Color.rgb(160, 220, 200), P_BODY_S, w);
+        py += n1 * lineHeight(P_BODY_S) + 16;
+        int n2 = wrappedLineCount(mLastResult.logicInference, P_BODY_S, w);
+        drawTextWrapped(c, P_L, py, mLastResult.logicInference, Color.rgb(200, 200, 220), P_BODY_S, w);
+        py += n2 * lineHeight(P_BODY_S) + 16;
         drawText(c, P_L, py,
                 String.format("心理可信度：%d%%", (int) (mLastResult.credibility * 100)),
-                mLastResult.credibility > 0.65f ? Color.rgb(255, 200, 80) : Color.rgb(150, 180, 200), 0.55f);
-        py += 40;
+                mLastResult.credibility > 0.65f ? Color.rgb(255, 200, 80) : Color.rgb(150, 180, 200), P_BODY_S);
+        py += P_HEAD_GAP;
         if (mLastResult.rewritesMemory) {
-            drawText(c, P_L, py, "! 此推演正在改写你的记忆库", Color.rgb(255, 100, 100), 0.55f);
-            py += 38;
+            drawText(c, P_L, py, "! 此推演正在改写你的记忆库", Color.rgb(255, 100, 100), P_BODY_S);
+            py += P_HEAD_GAP;
         }
         if (mChapter == 4) {
             DeductionData.PersonalityProfile pp = mEngine.generatePersonalityProfile();
-            drawTitle(c, P_L, py, "推演板对你的侧写", Color.rgb(255, 210, 100), 0.6f);
-            py += 40;
-            int n3 = wrappedLineCount(pp.summary, 0.5f, w);
-            drawTextWrapped(c, P_L, py, pp.summary, Color.rgb(200, 190, 170), 0.5f, w);
-            py += n3 * lineHeight(0.5f) + 20;
+            drawTitle(c, P_L, py, "推演板对你的侧写", Color.rgb(255, 210, 100), P_SECTION_TITLE_S);
+            py += P_HEAD_GAP;
+            int n3 = wrappedLineCount(pp.summary, P_BODY_S, w);
+            drawTextWrapped(c, P_L, py, pp.summary, Color.rgb(200, 190, 170), P_BODY_S, w);
+            py += n3 * lineHeight(P_BODY_S) + 20;
         }
         return py;
     }
@@ -1149,15 +1156,15 @@ public class DeductionBoardView extends View {
         long now = SystemClock.uptimeMillis();
         int w = (int) (P_R - P_L - 20);
         if (!mStatusMsg.isEmpty() && now - mStatusAtMs < CONFIRM_TIMEOUT_MS) {
-            int n = wrappedLineCount(mStatusMsg, 0.5f, w);
-            drawTextWrapped(c, P_L, py, mStatusMsg, Color.rgb(255, 190, 120), 0.5f, w);
-            return py + n * lineHeight(0.5f) + 8;
+            int n = wrappedLineCount(mStatusMsg, P_BODY_S, w);
+            drawTextWrapped(c, P_L, py, mStatusMsg, Color.rgb(255, 190, 120), P_BODY_S, w);
+            return py + n * lineHeight(P_BODY_S) + 8;
         }
         if (pendingActive()) {
             int a = (int) ((0.5f + 0.3f * (float) Math.sin(nowSec() * 6.0)) * 255);
             drawText(c, P_L, py, "⚠ 再点一次相同按钮确认（点其他处取消）",
-                    Color.argb(a, 255, 100, 100), 0.52f);
-            return py + 36;
+                    Color.argb(a, 255, 100, 100), P_BODY_S);
+            return py + P_HEAD_GAP;
         }
         return py;
     }
@@ -1335,7 +1342,7 @@ public class DeductionBoardView extends View {
         if (s.locked) {
             float lockW = Math.min(34f, availW * 0.3f);
             drawTextCentered(c, x + w - pad - lockW, lockW, y + 22, "锁",
-                    Color.rgb(255, 200, 100), 0.42f);
+                    Color.rgb(255, 200, 100), P_HINT_S);
             nameTop = y + 52;
         }
         float fontScale;

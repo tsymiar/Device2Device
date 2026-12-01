@@ -509,6 +509,7 @@
                 android:textSize="13sp"
                 android:textStyle="bold" />
 
+            <!-- 服务入口：会话绿 / 传输蓝 / 本地服务琥珀，停止用红 -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -540,14 +541,15 @@
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btn_http_server"
-                    style="@style/Widget.MaterialComponents.Button"
+                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
                     android:text="@string/http_server"
-                    android:textColor="@color/ui_on_fill"
-                    app:backgroundTint="@color/ui_danger"
-                    app:cornerRadius="20dp" />
+                    android:textColor="@color/ui_warn"
+                    app:cornerRadius="20dp"
+                    app:strokeColor="@color/ui_warn"
+                    app:strokeWidth="1dp" />
             </LinearLayout>
 
             <!-- HTTP 服务操作：复制访问地址 + 停止。
@@ -610,9 +612,9 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
                 android:text="@string/lan_msg"
-                android:textColor="@color/ui_accent"
+                android:textColor="@color/ui_accent_outline"
                 app:cornerRadius="20dp"
-                app:strokeColor="@color/ui_accent"
+                app:strokeColor="@color/ui_accent_outline"
                 app:strokeWidth="1dp" />
 
             <!-- 分割线 -->

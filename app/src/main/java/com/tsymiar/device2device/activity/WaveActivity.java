@@ -342,8 +342,8 @@ public class WaveActivity extends AppCompatActivity {
         SharedPreferences sp = getSharedPreferences(SAVE_PREFS, MODE_PRIVATE);
 
         ArrayAdapter<String> rateAdapter = new ArrayAdapter<>(this,
-                android.R.layout.simple_spinner_item, rateLabels());
-        rateAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+                R.layout.item_spinner_selected, rateLabels());
+        rateAdapter.setDropDownViewResource(R.layout.item_spinner_dropdown);
         mRateSpin.setAdapter(rateAdapter);
         int rate = sp.getInt(K_SAMPLE_RATE, FREQUENCY);
         for (int i = 0; i < SAMPLE_RATES.length; i++) {
@@ -362,9 +362,9 @@ public class WaveActivity extends AppCompatActivity {
         });
 
         ArrayAdapter<String> channelAdapter = new ArrayAdapter<>(this,
-                android.R.layout.simple_spinner_item,
+                R.layout.item_spinner_selected,
                 new String[]{getString(R.string.channel_mono), getString(R.string.channel_stereo)});
-        channelAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        channelAdapter.setDropDownViewResource(R.layout.item_spinner_dropdown);
         mChannelSpin.setAdapter(channelAdapter);
         int channels = sp.getInt(K_CHANNELS, 1);
         mChannelSpin.setSelection(channels == 2 ? 1 : 0);
@@ -382,9 +382,9 @@ public class WaveActivity extends AppCompatActivity {
 
         // 文件格式：WAV（默认）只留一个 wav；PCM 只留裸流。配置后录音不再同时落两个文件
         ArrayAdapter<String> formatAdapter = new ArrayAdapter<>(this,
-                android.R.layout.simple_spinner_item,
+                R.layout.item_spinner_selected,
                 new String[]{getString(R.string.format_wav), getString(R.string.format_pcm)});
-        formatAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        formatAdapter.setDropDownViewResource(R.layout.item_spinner_dropdown);
         mFormatSpin.setAdapter(formatAdapter);
         String fmt = sp.getString(K_SAVE_FORMAT, SAVE_FMT_WAV);
         mFormatSpin.setSelection(SAVE_FMT_PCM.equals(fmt) ? 1 : 0);
