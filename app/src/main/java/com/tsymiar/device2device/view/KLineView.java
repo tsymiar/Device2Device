@@ -1358,7 +1358,7 @@ public class KLineView extends View {
                 if (mSelected >= 0) scheduleTooltipHide();
                 return true;
             case MotionEvent.ACTION_MOVE:
-                mVelocityTracker.addMovement(event);
+                if (mVelocityTracker != null) mVelocityTracker.addMovement(event);
                 if (mCrosshair) {
                     // 长按跟随：光标吸附到最近的K线，滚动被挂起
                     int hit = indexOfX(event.getX());
@@ -1383,7 +1383,7 @@ public class KLineView extends View {
                 }
                 return true;
             case MotionEvent.ACTION_UP:
-                mVelocityTracker.addMovement(event);
+                if (mVelocityTracker != null) mVelocityTracker.addMovement(event);
                 if (mCrosshair) {
                     mCrosshair = false;
                     recycleVelocity();
@@ -1392,7 +1392,8 @@ public class KLineView extends View {
                 }
                 if (!mMoved && !mScaling) {
                     handleTap(event.getX(), event.getY());
-                } else if (!mScaling) {
+                } else if (!mScaling && mVelocityTracker != null) {
+                    mVelocityTracker.computeCurrentVelocity(1000);
                     float vx = mVelocityTracker.getXVelocity();
                     if (Math.abs(vx) > dp(50)) startFling(vx);
                 }
