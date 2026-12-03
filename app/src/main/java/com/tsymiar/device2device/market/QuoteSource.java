@@ -77,8 +77,8 @@ public final class QuoteSource {
     public static final String OILSET = "oilset";
 
     /**
-     * 行情页 UI 下拉的入口列表：同属一类的源合并成一个类目入口。
-     * SOURCES 保持全量不变 —— widget 配置仍按单源存，取数兼容两类 id。
+     * 行情页 / 小部件配置共用的下拉入口列表：同属一类的源合并成一个类目入口。
+     * SOURCES 保持全量不变 —— 取数层与旧配置仍兼容两类 id。
      */
     public static final String[] CATEGORIES = {AUTO, ASTOCK, GOLDSET, OILSET, NG, USD, BINANCE};
 

@@ -22,13 +22,16 @@ import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
 import android.provider.Settings;
 import android.speech.RecognizerIntent;
+import android.text.Editable;
 import android.text.TextUtils;
+import android.text.TextWatcher;
 import android.util.DisplayMetrics;
 import android.util.Log;
 import android.view.View;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.CheckBox;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.SeekBar;
 import android.widget.Spinner;
@@ -59,9 +62,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.lang.ref.WeakReference;
-import java.text.SimpleDateFormat;
 import java.util.ArrayList;
-import java.util.Date;
 import java.util.Locale;
 
 public class WaveActivity extends AppCompatActivity {
@@ -81,6 +82,7 @@ public class WaveActivity extends AppCompatActivity {
     private static final String K_SAMPLE_RATE = "sample_rate";
     private static final String K_CHANNELS = "channels";
     private static final String K_SAVE_FORMAT = "save_format";
+    private static final String K_FILE_NAME = "file_name";
     private static final String SAVE_FMT_WAV = "wav";
     private static final String SAVE_FMT_PCM = "pcm";
     private static final int[] SAMPLE_RATES = {8000, 16000, 44100, 48000};
@@ -123,6 +125,7 @@ public class WaveActivity extends AppCompatActivity {
     private Spinner mRateSpin;
     private Spinner mChannelSpin;
     private Spinner mFormatSpin;
+    private EditText mFileNameEdit;
     private boolean mPlaying;
     private boolean mSeeking;
     private float mPlaySpeed = 1f;
@@ -217,6 +220,7 @@ public class WaveActivity extends AppCompatActivity {
         mRateSpin = findViewById(R.id.sp_sample_rate);
         mChannelSpin = findViewById(R.id.sp_channels);
         mFormatSpin = findViewById(R.id.sp_format);
+        mFileNameEdit = findViewById(R.id.et_file_name);
         setupSaveOptions();
 
         if (mPlayToggleBtn != null) {
@@ -342,7 +346,7 @@ public class WaveActivity extends AppCompatActivity {
         SharedPreferences sp = getSharedPreferences(SAVE_PREFS, MODE_PRIVATE);
 
         ArrayAdapter<String> rateAdapter = new ArrayAdapter<>(this,
-                R.layout.item_spinner_selected, rateLabels());
+                R.layout.item_spinner_wave_selected, rateLabels());
         rateAdapter.setDropDownViewResource(R.layout.item_spinner_dropdown);
         mRateSpin.setAdapter(rateAdapter);
         int rate = sp.getInt(K_SAMPLE_RATE, FREQUENCY);
@@ -362,7 +366,7 @@ public class WaveActivity extends AppCompatActivity {
         });
 
         ArrayAdapter<String> channelAdapter = new ArrayAdapter<>(this,
-                R.layout.item_spinner_selected,
+                R.layout.item_spinner_wave_selected,
                 new String[]{getString(R.string.channel_mono), getString(R.string.channel_stereo)});
         channelAdapter.setDropDownViewResource(R.layout.item_spinner_dropdown);
         mChannelSpin.setAdapter(channelAdapter);
@@ -382,7 +386,7 @@ public class WaveActivity extends AppCompatActivity {
 
         // 文件格式：WAV（默认）只留一个 wav；PCM 只留裸流。配置后录音不再同时落两个文件
         ArrayAdapter<String> formatAdapter = new ArrayAdapter<>(this,
-                R.layout.item_spinner_selected,
+                R.layout.item_spinner_wave_selected,
                 new String[]{getString(R.string.format_wav), getString(R.string.format_pcm)});
         formatAdapter.setDropDownViewResource(R.layout.item_spinner_dropdown);
         mFormatSpin.setAdapter(formatAdapter);
@@ -400,6 +404,16 @@ public class WaveActivity extends AppCompatActivity {
             public void onNothingSelected(android.widget.AdapterView<?> parent) { }
         });
 
+        mFileNameEdit.setText(sp.getString(K_FILE_NAME, ""));
+        mFileNameEdit.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) { }
+            @Override public void afterTextChanged(Editable s) {
+                getSharedPreferences(SAVE_PREFS, MODE_PRIVATE).edit()
+                        .putString(K_FILE_NAME, s.toString()).apply();
+            }
+        });
+
         findViewById(R.id.btn_pick_dir).setOnClickListener(v -> treeLauncher.launch(null));
         findViewById(R.id.btn_dir_default).setOnClickListener(v -> {
             sp.edit().remove(K_SAVE_TREE).putString(K_SAVE_PATH, "").apply();
@@ -415,6 +429,36 @@ public class WaveActivity extends AppCompatActivity {
             getSharedPreferences(SAVE_PREFS, MODE_PRIVATE).edit()
                     .putBoolean(K_SAVE_ENABLED, isChecked).apply();
         });
+    }
+
+    /** 去掉非法字符与首尾空白；允许用户输入扩展名，但由格式选项统一决定后缀 */
+    private static String safeBaseName(String raw) {
+        if (raw == null) return FILE_NAME;
+        StringBuilder sb = new StringBuilder();
+        for (char ch : raw.trim().toCharArray()) {
+            if (ch < 0x20 || ch == '/' || ch == '\\' || ch == ':' || ch == '*'
+                    || ch == '?' || ch == '"' || ch == '<' || ch == '>' || ch == '|') continue;
+            sb.append(ch);
+        }
+        String name = sb.toString().trim();
+        while (name.startsWith(".")) name = name.substring(1);
+        while (name.endsWith(".")) name = name.substring(0, name.length() - 1);
+        String lower = name.toLowerCase(Locale.US);
+        if (lower.endsWith(".wav") || lower.endsWith(".pcm")) {
+            name = name.substring(0, name.length() - 4);
+        }
+        return name.isEmpty() ? FILE_NAME : name;
+    }
+
+    /** 同目录重名时按 -1、-2 顺延，不覆盖已有录音 */
+    private static String uniqueFileName(String dir, String base, String ext) {
+        File dirFile = new File(dir);
+        if (!new File(dirFile, base + ext).exists()) return base;
+        for (int i = 1; i < 10000; i++) {
+            String candidate = base + "-" + i;
+            if (!new File(dirFile, candidate + ext).exists()) return candidate;
+        }
+        return base + "-" + System.currentTimeMillis();
     }
 
     private static String[] rateLabels() {
@@ -866,13 +910,13 @@ public class WaveActivity extends AppCompatActivity {
                 : (customPath.endsWith("/") || customPath.endsWith(File.separator)
                 ? customPath : customPath + File.separator);
         LocalFile.createDirectory(dataDirectory);
-        // 文件名带时间戳，多段录音互不覆盖
-        String fileName = FILE_NAME + "_"
-                + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
-        mWaveCanvas = new WaveCanvas();
-        mWaveCanvas.setBaseLine(mWaveView);
         // 文件格式：WAV 只留一个 wav（pcm 中转后删除）；PCM 只留裸流
         boolean saveWav = !SAVE_FMT_PCM.equals(sp.getString(K_SAVE_FORMAT, SAVE_FMT_WAV));
+        // 用户配置的文件名，不带时间戳；重名自动加 -1/-2，避免覆盖旧录音
+        String fileName = uniqueFileName(dataDirectory,
+                safeBaseName(sp.getString(K_FILE_NAME, "")), saveWav ? ".wav" : ".pcm");
+        mWaveCanvas = new WaveCanvas();
+        mWaveCanvas.setBaseLine(mWaveView);
         // bufSize 为字节数，PCM_16BIT 下需转为 short 数量
         mWaveCanvas.startRecording(audioRecord, bufSize / 2, mWaveView, fileName, dataDirectory,
                 msg -> true, saveToFile, sampleRate, channels, saveWav);

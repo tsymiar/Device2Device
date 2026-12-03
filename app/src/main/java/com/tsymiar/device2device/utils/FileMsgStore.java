@@ -120,7 +120,7 @@ public final class FileMsgStore {
         try (InputStream in = ctx.getContentResolver().openInputStream(uri);
              FileOutputStream out = new FileOutputStream(tmp)) {
             if (in == null) return null;
-            byte[] buf = new byte[8192];
+            byte[] buf = new byte[256 * 1024];
             int n;
             while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
             out.flush();
@@ -228,7 +228,7 @@ public final class FileMsgStore {
         try (InputStream in = new FileInputStream(src);
              OutputStream out = cr.openOutputStream(uri)) {
             if (out == null) throw new java.io.IOException("openOutputStream returned null");
-            byte[] buf = new byte[8192];
+            byte[] buf = new byte[256 * 1024];
             int n;
             while ((n = in.read(buf)) > 0) {
                 out.write(buf, 0, n);
@@ -260,7 +260,7 @@ public final class FileMsgStore {
         File dst = new File(dir, src.getName());
         try (InputStream in = new FileInputStream(src);
              FileOutputStream out = new FileOutputStream(dst)) {
-            byte[] buf = new byte[8192];
+            byte[] buf = new byte[256 * 1024];
             int n;
             while ((n = in.read(buf)) > 0) {
                 out.write(buf, 0, n);

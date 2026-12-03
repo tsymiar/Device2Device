@@ -36,7 +36,7 @@ public final class ShareDevicePanel {
         @Override
         public void run() {
             refresh(NetworkWrapper.getFileDiscoverPeers());
-            handler.postDelayed(this, 1000);
+            handler.postDelayed(this, 350);
         }
     };
 

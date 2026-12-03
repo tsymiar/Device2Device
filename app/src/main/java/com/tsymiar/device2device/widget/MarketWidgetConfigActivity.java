@@ -222,20 +222,23 @@ public class MarketWidgetConfigActivity extends AppCompatActivity {
         mSourceSpinner = new AppCompatSpinner(this);
         mSourceSpinner.setBackground(rounded(C_FIELD, C_FIELD_STROKE));
         mSourceSpinner.setPopupBackgroundDrawable(new ColorDrawable(C_FIELD));
-        String[] labels = new String[QuoteSource.SOURCES.length];
-        for (int i = 0; i < QuoteSource.SOURCES.length; i++) {
-            labels[i] = QuoteSource.label(QuoteSource.SOURCES[i]);
+        // 与行情显示共用同一套合并类目（A股/黄金/原油...），不再把 11 个单源全列出来
+        String[] labels = new String[QuoteSource.CATEGORIES.length];
+        for (int i = 0; i < QuoteSource.CATEGORIES.length; i++) {
+            labels[i] = QuoteSource.label(QuoteSource.CATEGORIES[i]);
         }
         ArrayAdapter<String> adapter = new ArrayAdapter<>(this,
                 R.layout.item_market_spinner_selected, labels);
         adapter.setDropDownViewResource(R.layout.item_market_spinner);
         mSourceSpinner.setAdapter(adapter);
-        int index = Arrays.asList(QuoteSource.SOURCES).indexOf(mSource);
+        // 老配置里存的是单源 id，映射到所属类目后再定位下拉项
+        int index = Arrays.asList(QuoteSource.CATEGORIES).indexOf(QuoteSource.toCategory(mSource));
         mSourceSpinner.setSelection(Math.max(0, index), false);
         mSourceSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override
             public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
-                mSource = QuoteSource.SOURCES[position];
+                if (position < 0 || position >= QuoteSource.CATEGORIES.length) return;
+                mSource = QuoteSource.CATEGORIES[position];
                 mSymbolEdit.setHint(QuoteSource.symbolHint(mSource));
                 // 商品源：默认标的直接进编辑框（同行情页）；其它源只换提示语，不覆盖已填内容
                 if (QuoteSource.isCommodity(mSource)) {

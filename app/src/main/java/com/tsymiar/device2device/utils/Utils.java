@@ -42,6 +42,11 @@ import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Enumeration;
+import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 /**
  * Kitchen sink for small utility functions
@@ -309,6 +314,9 @@ public class Utils {
         return "127.0.0.1";
     }
 
+    /** 分享大文件（相册视频等）时用大缓冲，显著减少 read/write 系统调用次数 */
+    private static final int SHARE_COPY_BUFFER = 256 * 1024;
+
     /** 把分享进来的 content URI 复制到应用缓存，返回本地路径（失败返回 null） */
     public static String copyUriToCache(Context context, Uri uri) {
         if (context == null || uri == null) return null;
@@ -328,7 +336,7 @@ public class Utils {
             try (InputStream in = resolver.openInputStream(uri);
                  FileOutputStream out = new FileOutputStream(dest)) {
                 if (in == null) return null;
-                byte[] buf = new byte[8192];
+                byte[] buf = new byte[SHARE_COPY_BUFFER];
                 int n;
                 while ((n = in.read(buf)) != -1) {
                     out.write(buf, 0, n);
@@ -338,5 +346,37 @@ public class Utils {
         } catch (Exception e) {
             return null;
         }
+    }
+
+    /** 多文件分享：并行复制，结果顺序与传入 URI 一致；失败项返回 null */
+    public static List<String> copyUriToCacheParallel(Context context, List<Uri> uris) {
+        List<String> result = new ArrayList<>();
+        if (context == null || uris == null) return result;
+        if (uris.size() == 1) {
+            result.add(copyUriToCache(context, uris.get(0)));
+            return result;
+        }
+        int threads = Math.min(4, uris.size());
+        ExecutorService pool = Executors.newFixedThreadPool(threads);
+        List<Future<String>> futures = new ArrayList<>(uris.size());
+        for (Uri uri : uris) {
+            futures.add(pool.submit(new Callable<String>() {
+                @Override public String call() {
+                    return copyUriToCache(context, uri);
+                }
+            }));
+        }
+        try {
+            for (Future<String> f : futures) {
+                try {
+                    result.add(f.get());
+                } catch (Exception e) {
+                    result.add(null);
+                }
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+        return result;
     }
 }

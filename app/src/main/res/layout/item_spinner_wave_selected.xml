@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- WAV 设置下拉：收起态文字。Spinner 的系统背景已自带箭头，这里不再画第二个；
+     字号与「采样率/声道/格式」标签、展开态列表统一为 12sp。 -->
+<TextView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:ellipsize="end"
+    android:gravity="center_vertical"
+    android:includeFontPadding="false"
+    android:paddingStart="4dp"
+    android:paddingEnd="20dp"
+    android:singleLine="true"
+    android:textColor="@color/ui_text"
+    android:textSize="12sp" />

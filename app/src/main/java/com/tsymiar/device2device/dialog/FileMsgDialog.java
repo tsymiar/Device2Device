@@ -118,6 +118,7 @@ public class FileMsgDialog extends DialogFragment {
     private Button btnSelect, btnStartServer, btnConnect, btnSendFile, btnDisconnect;
     private Button btnCancel, btnDeletePartial, btnPull;
     private View clientPanel;
+    private View pullPanel;                        // 发送端：拉取区（连接成功后才显示）
     private View btnClose;
 
     private boolean isServerStarted = false;
@@ -143,31 +144,36 @@ public class FileMsgDialog extends DialogFragment {
                 if (getActivity() == null) return;
                 if (result.getResultCode() != Activity.RESULT_OK || result.getData() == null) return;
 
-                List<String> picked = new ArrayList<>();
-                android.content.ClipData clip = result.getData().getClipData();
-                if (clip != null) {
-                    for (int i = 0; i < clip.getItemCount(); i++) {
-                        String path = getPathFromUri(clip.getItemAt(i).getUri());
+                // content:// 分享需要先复制到缓存，大文件不能在主线程做
+                new Thread(() -> {
+                    List<String> picked = new ArrayList<>();
+                    android.content.ClipData clip = result.getData().getClipData();
+                    if (clip != null) {
+                        for (int i = 0; i < clip.getItemCount(); i++) {
+                            String path = getPathFromUri(clip.getItemAt(i).getUri());
+                            if (path != null) picked.add(path);
+                        }
+                    } else {
+                        Uri single = result.getData().getData();
+                        String path = getPathFromUri(single);
                         if (path != null) picked.add(path);
                     }
-                } else {
-                    Uri single = result.getData().getData();
-                    String path = getPathFromUri(single);
-                    if (path != null) picked.add(path);
-                }
-                if (picked.isEmpty()) return;
-
-                selectedFiles.addAll(picked);
-                selectedFilePath = picked.get(0);
-                if (tvFilePath != null) {
-                    tvFilePath.setText(picked.size() == 1
-                            ? selectedFilePath
-                            : getString(R.string.file_msg_files, picked.size()));
-                }
-                for (String path : picked) {
-                    if (listener != null) listener.onFileSelected(path);
-                }
-                updateUI();
+                    if (picked.isEmpty() || getActivity() == null) return;
+                    getActivity().runOnUiThread(() -> {
+                        if (getActivity() == null) return;
+                        selectedFiles.addAll(picked);
+                        selectedFilePath = picked.get(0);
+                        if (tvFilePath != null) {
+                            tvFilePath.setText(picked.size() == 1
+                                    ? selectedFilePath
+                                    : getString(R.string.file_msg_files, picked.size()));
+                        }
+                        for (String path : picked) {
+                            if (listener != null) listener.onFileSelected(path);
+                        }
+                        updateUI();
+                    });
+                }, "file-msg-pick-copy").start();
             }
     );
 
@@ -361,6 +367,7 @@ public class FileMsgDialog extends DialogFragment {
         discoverPeersList = send.findViewById(R.id.ll_file_discover_peers);
         tvDiscoverEmpty = send.findViewById(R.id.tv_file_discover_empty);
         clientPanel = send.findViewById(R.id.client_panel);
+        pullPanel = send.findViewById(R.id.pull_panel);
         restoreClientEndpoint();
         // 发现开关 / 广播开关反映 native 的真实状态（对话框可反复开关，状态不丢）
         if (cbBroadcast != null) {
@@ -989,9 +996,12 @@ public class FileMsgDialog extends DialogFragment {
         // 服务端运行时不能当客户端去连；已连接时 Connect 也禁用
         btnStartServer.setEnabled(!isBusy);
         btnConnect.setEnabled(!isServerStarted && !isConnected && !isBusy);
-        // 发送端面板（选文件 + 发送/断开）只在连接成功后展开
+        // 发送端面板（选文件 + 发送/断开）与拉取区只在连接成功后展开
         if (clientPanel != null) {
             clientPanel.setVisibility(isConnected ? View.VISIBLE : View.GONE);
+        }
+        if (pullPanel != null) {
+            pullPanel.setVisibility(isConnected ? View.VISIBLE : View.GONE);
         }
         btnSelect.setEnabled(!isBusy);
         btnSendFile.setEnabled(!selectedFiles.isEmpty() && isConnected && !isBusy);
@@ -999,7 +1009,7 @@ public class FileMsgDialog extends DialogFragment {
         btnDisconnect.setEnabled(isConnected && !isBusy);
         btnCancel.setEnabled(isBusy);
         btnDeletePartial.setEnabled(isConnected && !isBusy && pendingDeleteFile != null);
-        btnPull.setEnabled(!isBusy && !isServerStarted);
+        btnPull.setEnabled(isConnected && !isBusy);
         if (etRemote != null) etRemote.setEnabled(!isBusy);
         // 服务端起停会带动广播线程，开关状态跟着 native 走
         syncSwitchesFromNative();

@@ -180,17 +180,20 @@ public class MarketChartConfigActivity extends AppCompatActivity {
         row.addView(rowLabel("数据源"));
 
         mSourceSpinner = newSpinner();
-        String[] labels = new String[QuoteSource.SOURCES.length];
-        for (int i = 0; i < QuoteSource.SOURCES.length; i++) {
-            labels[i] = QuoteSource.label(QuoteSource.SOURCES[i]);
+        // 与行情显示共用同一套合并类目（A股/黄金/原油...），不再把 11 个单源全列出来
+        String[] labels = new String[QuoteSource.CATEGORIES.length];
+        for (int i = 0; i < QuoteSource.CATEGORIES.length; i++) {
+            labels[i] = QuoteSource.label(QuoteSource.CATEGORIES[i]);
         }
         mSourceSpinner.setAdapter(spinnerAdapter(labels));
-        mSourceSpinner.setSelection(Math.max(0, Arrays.asList(QuoteSource.SOURCES).indexOf(mSource)), false);
+        // 老配置里存的是单源 id，映射到所属类目后再定位下拉项
+        int index = Arrays.asList(QuoteSource.CATEGORIES).indexOf(QuoteSource.toCategory(mSource));
+        mSourceSpinner.setSelection(Math.max(0, index), false);
         mSourceSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override
             public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
-                if (position < 0 || position >= QuoteSource.SOURCES.length) return;
-                String source = QuoteSource.SOURCES[position];
+                if (position < 0 || position >= QuoteSource.CATEGORIES.length) return;
+                String source = QuoteSource.CATEGORIES[position];
                 if (source.equals(mSource)) return;
                 mSource = source;
                 mSymbolEdit.setHint(QuoteSource.symbolHint(mSource));

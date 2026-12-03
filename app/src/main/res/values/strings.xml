@@ -423,6 +423,8 @@
     <string name="wave_sample_rate">采样率</string>
     <string name="wave_channels">声道</string>
     <string name="wave_format">格式</string>
+    <string name="wave_file_name">命名</string>
+    <string name="wave_file_name_hint">默认 audio</string>
     <string name="format_wav">WAV（默认）</string>
     <string name="format_pcm">PCM（裸流）</string>
     <string name="channel_mono">单声道</string>

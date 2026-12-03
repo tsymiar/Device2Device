@@ -59,9 +59,9 @@ public class SharePickerDialog extends Dialog {
                             @Nullable Runnable onClosed) {
         final Context app = activity.getApplicationContext();
         new Thread(() -> {
+            final List<String> copied = Utils.copyUriToCacheParallel(app, uris);
             final List<String> paths = new ArrayList<>();
-            for (Uri uri : uris) {
-                String path = Utils.copyUriToCache(app, uri);
+            for (String path : copied) {
                 if (path != null) paths.add(path);
             }
             activity.runOnUiThread(() -> {

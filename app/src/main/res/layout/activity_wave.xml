@@ -221,14 +221,14 @@
                     android:layout_height="wrap_content"
                     android:text="@string/wave_sample_rate"
                     android:textColor="?android:attr/textColorSecondary"
-                    android:textSize="10sp" />
+                    android:textSize="12sp" />
 
                 <Spinner
                     android:id="@+id/sp_sample_rate"
-                    android:layout_width="0dp"
+                    android:layout_width="wrap_content"
                     android:layout_height="30dp"
                     android:layout_marginStart="6dp"
-                    android:layout_weight="1" />
+                    android:minWidth="0dp" />
 
                 <TextView
                     android:layout_width="wrap_content"
@@ -236,14 +236,14 @@
                     android:layout_marginStart="10dp"
                     android:text="@string/wave_channels"
                     android:textColor="?android:attr/textColorSecondary"
-                    android:textSize="10sp" />
+                    android:textSize="12sp" />
 
                 <Spinner
                     android:id="@+id/sp_channels"
-                    android:layout_width="0dp"
+                    android:layout_width="wrap_content"
                     android:layout_height="30dp"
                     android:layout_marginStart="6dp"
-                    android:layout_weight="1" />
+                    android:minWidth="0dp" />
             </LinearLayout>
 
             <LinearLayout
@@ -258,14 +258,43 @@
                     android:layout_height="wrap_content"
                     android:text="@string/wave_format"
                     android:textColor="?android:attr/textColorSecondary"
-                    android:textSize="10sp" />
+                    android:textSize="12sp" />
 
                 <Spinner
                     android:id="@+id/sp_format"
-                    android:layout_width="0dp"
+                    android:layout_width="wrap_content"
                     android:layout_height="30dp"
                     android:layout_marginStart="6dp"
-                    android:layout_weight="1" />
+                    android:minWidth="0dp" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="10dp"
+                    android:text="@string/wave_file_name"
+                    android:textColor="?android:attr/textColorSecondary"
+                    android:textSize="12sp" />
+
+                <EditText
+                    android:id="@+id/et_file_name"
+                    android:layout_width="0dp"
+                    android:layout_height="32dp"
+                    android:layout_weight="1"
+                    android:layout_marginStart="6dp"
+                    android:background="?android:attr/editTextBackground"
+                    android:gravity="center_vertical"
+                    android:hint="@string/wave_file_name_hint"
+                    android:importantForAutofill="no"
+                    android:includeFontPadding="false"
+                    android:inputType="textNoSuggestions"
+                    android:minHeight="0dp"
+                    android:minWidth="0dp"
+                    android:paddingStart="2dp"
+                    android:paddingEnd="0dp"
+                    android:paddingTop="0dp"
+                    android:paddingBottom="0dp"
+                    android:singleLine="true"
+                    android:textSize="12sp" />
             </LinearLayout>
         </LinearLayout>
 

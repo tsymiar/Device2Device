@@ -126,8 +126,8 @@ public final class MarketSparkline {
         float first = closes[0];
         float last = closes[closes.length - 1];
         float reference = base > 0f ? base : first;
-        boolean rising = last >= reference;
-        int lineColor = rising ? p.up : p.down;
+        // 三态取色，和涨跌幅文本保持同一口径：平盘用中性色，不画成上涨红
+        int lineColor = last > reference ? p.up : (last < reference ? p.down : p.flat);
 
         float stepX = (w - padX * 2) / (closes.length - 1);
         Path line = new Path();

@@ -47,6 +47,7 @@ public class KLineView extends View {
     // 红涨绿跌（与脚本 UP_COLOR/DOWN_COLOR 一致）
     private int mUp = 0xFFD62728;
     private int mDown = 0xFF2CA02C;
+    private int mFlat = 0xFF64748B;
     private int mCursor = 0xFF9AA4B2;
     private int mDif = 0xFFFFA726;
     private int mDea = 0xFF42A5F5;
@@ -223,6 +224,7 @@ public class KLineView extends View {
         mTextDim = p.textDim;
         mUp = p.up;
         mDown = p.down;
+        mFlat = p.flat;
         mMaColors = new int[]{p.ma5, p.ma10, p.ma20};
         mCursor = p.cursor;
         mDif = p.dif;
@@ -238,6 +240,11 @@ public class KLineView extends View {
         mReboundColor = p.rebound;
         setBackgroundColor(mBg);
         invalidate();
+    }
+
+    /** 涨跌幅文本专用配色：按相对基准价的百分比符号取色，不能用 isUp()（那是阳线口径） */
+    private int changeColor(float percent) {
+        return percent > 0f ? mUp : (percent < 0f ? mDown : mFlat);
     }
 
     /** 九转与反弹信号的总开关（行情页上两者共用一个按钮） */
@@ -472,8 +479,8 @@ public class KLineView extends View {
         if (!mData.isEmpty()) {
             Quote last = mData.get(mData.size() - 1);
             float base = mData.size() > 1 ? mData.get(mData.size() - 2).close : last.open;
-            String price = String.format(Locale.US, "%s  %+.2f%%",
-                    fmt(last.close), last.changePercent(base));
+            float percent = last.changePercent(base);
+            String price = String.format(Locale.US, "%s  %+.2f%%", fmt(last.close), percent);
             float priceWidth = mTextPaint.measureText(price);
             if (!code.isEmpty()) {
                 mTextPaint.setColor(mTextDim);
@@ -485,7 +492,7 @@ public class KLineView extends View {
             } else {
                 drawRangeChange(canvas, left, right - priceWidth - dp(8), sp(32));
             }
-            mTextPaint.setColor(last.isUp() ? mUp : mDown);
+            mTextPaint.setColor(changeColor(percent));
             mTextPaint.setTextAlign(Paint.Align.RIGHT);
             canvas.drawText(price, right, sp(32), mTextPaint);
         } else if (!code.isEmpty()) {
@@ -506,7 +513,7 @@ public class KLineView extends View {
         float pct = mData.get(end).changePercent(mData.get(start).close);
         String text = String.format(Locale.US, "区间 %+.2f%%", pct);
         if (mTextPaint.measureText(text) > limitRight - x) return;   // 放不下就不出，别压到价格
-        mTextPaint.setColor(pct >= 0f ? mUp : mDown);
+        mTextPaint.setColor(changeColor(pct));
         canvas.drawText(text, x, y, mTextPaint);
     }
 
@@ -792,37 +799,21 @@ public class KLineView extends View {
         Quote last = mData.get(mData.size() - 1);
         float y = yOf(last.close, range);
         if (y < mMainRect.top || y > mMainRect.bottom) return;
-        int color = last.isUp() ? mUp : mDown;
+        float base = mData.size() > 1 ? mData.get(mData.size() - 2).close : last.open;
+        int color = changeColor(last.changePercent(base));
         drawDashedLine(canvas, mMainRect.left, y, mMainRect.right, y, color);
-        if (mLineMode) {
-            // 分时图：最新价直接标在曲线末端（最新点）上，跟随曲线、不被右侧窄边裁掉
-            drawPriceBubble(canvas, fmt(last.close), xOf(mData.size() - 1), y, color);
-        } else {
-            // 蜡烛图：右侧贴边价签（现有逻辑，右侧有价格刻度留白）
-            mPaint.setStyle(Paint.Style.FILL);
-            mPaint.setColor(color);
-            canvas.drawRect(mMainRect.right + dp(2), y - sp(7), getWidth() - dp(2), y + sp(7), mPaint);
-            mTextPaint.setColor(mBg);
-            mTextPaint.setTextSize(sp(9));
-            mTextPaint.setTextAlign(Paint.Align.LEFT);
-            canvas.drawText(fmt(last.close), mMainRect.right + dp(4), y + sp(3), mTextPaint);
-        }
-    }
-
-    /** 圆角价签：以 (cx, cy) 为锚，夹在绘图区内，用于分时图末端标注最新价 */
-    private void drawPriceBubble(Canvas canvas, String text, float cx, float cy, int color) {
-        mTextPaint.setTextSize(sp(9));
-        mTextPaint.setTextAlign(Paint.Align.CENTER);
-        float tw = mTextPaint.measureText(text);
-        float padX = sp(4), bh = sp(14);
-        float bw = tw + padX * 2;
-        float bx = Math.max(mMainRect.left + bw / 2f, Math.min(cx, mMainRect.right - bw / 2f));
-        float by = Math.max(mMainRect.top + bh / 2f, Math.min(cy, mMainRect.bottom - bh / 2f));
+        // 最新价签统一钉在右侧价格轴上：分时不再跟着曲线末端浮动，蜡烛/分时口径一致
+        float tagLeft = mMainRect.right + dp(2);
+        float tagRight = getWidth() - dp(2);
+        String text = fmt(last.close);
         mPaint.setStyle(Paint.Style.FILL);
         mPaint.setColor(color);
-        canvas.drawRoundRect(bx - bw / 2f, by - bh / 2f, bx + bw / 2f, by + bh / 2f, dp(3), dp(3), mPaint);
+        canvas.drawRect(tagLeft, y - sp(7), tagRight, y + sp(7), mPaint);
         mTextPaint.setColor(mBg);
-        canvas.drawText(text, bx, by + sp(3), mTextPaint);
+        mTextPaint.setTextSize(sp(9));
+        mTextPaint.setTextAlign(Paint.Align.LEFT);
+        canvas.drawText(fit(text, tagRight - tagLeft - dp(4)),
+                tagLeft + dp(2), y + sp(3), mTextPaint);
     }
 
     /**
@@ -835,6 +826,9 @@ public class KLineView extends View {
         mTextPaint.setTextAlign(Paint.Align.CENTER);
         mTextPaint.setTypeface(Typeface.DEFAULT_BOLD);
         float step = sp(17);
+        // 折线模式画的是收盘价曲线（含四价同值退化的情况），标记必须锚在曲线上；
+        // 蜡烛模式才锚在影线 low/high 外侧，否则看起来像「不在线上」。
+        boolean curveMode = mLineMode || !hasIntradayRange();
         for (int i = mStart; i < mStart + mVisible && i < mData.size(); i++) {
             int bits = mMarks[i];
             if (bits == 0) continue;
@@ -843,15 +837,14 @@ public class KLineView extends View {
             int bullSlot = 0, bearSlot = 0;
             for (int k = 0; k < MarkEngine.MK_COUNT; k++) {
                 if ((bits & (1 << k)) == 0) continue;
-                if (MarkEngine.MK_BULL[k]) {
-                    float y = Math.min(yOf(q.low, range) + sp(14) + bullSlot * step, mMainRect.bottom - sp(2));
-                    drawMarkGlyph(canvas, cx, y, true, MarkEngine.MK_TEXT[k], markColor(k));
-                    bullSlot++;
-                } else {
-                    float y = Math.max(yOf(q.high, range) - sp(14) - bearSlot * step, mMainRect.top + sp(2));
-                    drawMarkGlyph(canvas, cx, y, false, MarkEngine.MK_TEXT[k], markColor(k));
-                    bearSlot++;
-                }
+                boolean bull = MarkEngine.MK_BULL[k];
+                float anchorY = yOf(curveMode ? q.close : (bull ? q.low : q.high), range);
+                float gap = sp(curveMode ? 6f : 14f);
+                float y = bull
+                        ? Math.min(anchorY + gap + bullSlot * step, mMainRect.bottom - sp(2))
+                        : Math.max(anchorY - gap - bearSlot * step, mMainRect.top + sp(2));
+                drawMarkGlyph(canvas, cx, anchorY, y, bull, MarkEngine.MK_TEXT[k], markColor(k), curveMode);
+                if (bull) bullSlot++; else bearSlot++;
             }
         }
         mTextPaint.setTypeface(Typeface.DEFAULT);
@@ -875,10 +868,13 @@ public class KLineView extends View {
     }
 
     /** 一个标记：三角 + 一字标签。bull 时 y 是三角底边（尖朝上），bear 时尖朝下 */
-    private void drawMarkGlyph(Canvas canvas, float cx, float y, boolean bull, String text, int color) {
+    private void drawMarkGlyph(Canvas canvas, float cx, float anchorY, float y, boolean bull,
+                               String text, int color, boolean curveMode) {
         mPaint.setStyle(Paint.Style.FILL);
         mPaint.setColor(color);
         mTextPaint.setColor(color);
+        // 折线模式在曲线上补一个实心点，标记与价格线视觉上连成一体
+        if (curveMode) canvas.drawCircle(cx, anchorY, dp(2f), mPaint);
         Path tri = new Path();
         float h = sp(6);
         if (bull) {
@@ -1177,7 +1173,8 @@ public class KLineView extends View {
             rows.add("换手 " + pctOrDash(stats.turnover)
                     + "   市盈 " + numOrDash(stats.pe));
         }
-        rows.add("涨跌 " + String.format(Locale.US, "%+.2f%%", q.changePercent(base)));
+        float pct = q.changePercent(base);
+        rows.add("涨跌 " + String.format(Locale.US, "%+.2f%%", pct));
         String[] lines = rows.toArray(new String[0]);
 
         float textSize = sp(11);
@@ -1212,7 +1209,7 @@ public class KLineView extends View {
         for (int i = 0; i < lines.length; i++) {
             // 浮窗底在两套配色下都是深色：文字用浮窗专用色，涨跌行沿用红涨绿跌
             mTextPaint.setColor(i == 0 ? mTooltipTextDim : (i == lines.length - 1
-                    ? (q.isUp() ? mUp : mDown) : mTooltipText));
+                    ? changeColor(pct) : mTooltipText));
             canvas.drawText(lines[i], boxX + pad, boxY + pad + lineH * i + sp(11), mTextPaint);
         }
         canvas.restoreToCount(save);
