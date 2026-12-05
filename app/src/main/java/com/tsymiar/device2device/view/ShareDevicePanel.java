@@ -1,16 +1,21 @@
 package com.tsymiar.device2device.view;
 
+import android.animation.ObjectAnimator;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.ContextThemeWrapper;
+import android.view.LayoutInflater;
+import android.view.View;
 import android.view.ViewGroup;
-import android.widget.LinearLayout;
-import android.widget.ScrollView;
+import android.view.animation.LinearInterpolator;
+import android.widget.ImageView;
 import android.widget.TextView;
 
 import androidx.core.content.ContextCompat;
 
 import com.tsymiar.device2device.R;
+import com.tsymiar.device2device.utils.ShareDiscovery;
 import com.tsymiar.device2device.wrapper.NetworkWrapper;
 
 import java.util.LinkedHashMap;
@@ -26,11 +31,19 @@ public final class ShareDevicePanel {
 
     private final Context context;
     private final Listener listener;
-    private final LinearLayout root;
-    private final LinearLayout peersBox;
+    private final int fileCount;
+    private final ViewGroup root;
+    private final ViewGroup peersBox;
+    private final View statusDot;
+    private final View emptyView;
+    private final View refreshButton;
+    private final ImageView refreshIcon;
     private final TextView status;
     private final Map<String, String[]> peers = new LinkedHashMap<>();
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private boolean refreshing;
+    private ObjectAnimator refreshSpin;
+    private final Runnable refreshReset = this::resetRefresh;
 
     private final Runnable poller = new Runnable() {
         @Override
@@ -40,45 +53,25 @@ public final class ShareDevicePanel {
         }
     };
 
-    public ShareDevicePanel(Context context, Listener listener) {
-        this.context = context;
+    public ShareDevicePanel(Context context, int fileCount, Listener listener) {
+        this.context = new ContextThemeWrapper(context, R.style.AppTheme);
+        this.fileCount = fileCount;
         this.listener = listener;
-        float density = context.getResources().getDisplayMetrics().density;
-        int pad = (int) (16 * density);
 
-        root = new LinearLayout(context);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundResource(R.drawable.bg_lan_panel);
-        root.setPadding(pad, pad, pad, pad);
-
-        TextView title = new TextView(context);
-        title.setText(R.string.file_msg_share_pick);
-        title.setTextSize(16);
-        title.setTextColor(ContextCompat.getColor(context, R.color.ui_text));
-        root.addView(title);
-
-        status = new TextView(context);
-        status.setText(R.string.file_msg_share_waiting);
-        status.setTextSize(11);
-        status.setTextColor(ContextCompat.getColor(context, R.color.ui_text_dim));
-        status.setPadding(0, pad / 3, 0, pad / 3);
-        root.addView(status);
-
-        peersBox = new LinearLayout(context);
-        peersBox.setOrientation(LinearLayout.VERTICAL);
-        ScrollView scroll = new ScrollView(context);
-        scroll.addView(peersBox);
-        // 高度跟内容走，避免一两台设备时留大片空白
-        root.addView(scroll, new LinearLayout.LayoutParams(
+        root = (ViewGroup) LayoutInflater.from(context).inflate(R.layout.dialog_share_picker, null);
+        root.setLayoutParams(new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        TextView cancel = new TextView(context);
-        cancel.setText(android.R.string.cancel);
-        cancel.setTextSize(13);
-        cancel.setTextColor(ContextCompat.getColor(context, R.color.sel_lan_link_text));
-        cancel.setPadding(0, pad / 2, 0, 0);
-        cancel.setOnClickListener(v -> listener.onCancel());
-        root.addView(cancel);
+        status = root.findViewById(R.id.share_status);
+        statusDot = root.findViewById(R.id.share_dot);
+        emptyView = root.findViewById(R.id.share_empty);
+        peersBox = root.findViewById(R.id.share_peer_list);
+        refreshButton = root.findViewById(R.id.share_refresh);
+        refreshIcon = root.findViewById(R.id.share_refresh_icon);
+        ((ImageView) root.findViewById(R.id.share_close))
+                .setOnClickListener(v -> listener.onCancel());
+        root.findViewById(R.id.share_cancel).setOnClickListener(v -> listener.onCancel());
+        refreshButton.setOnClickListener(v -> requestRefresh());
+        updateStatus();
     }
 
     public ViewGroup getView() {
@@ -91,6 +84,8 @@ public final class ShareDevicePanel {
 
     public void stop() {
         handler.removeCallbacks(poller);
+        handler.removeCallbacks(refreshReset);
+        if (refreshing) resetRefresh();
     }
 
     /** 发现快照 "ip:port;ip:port"，"NONE" 表示一台都没有 */
@@ -108,30 +103,74 @@ public final class ShareDevicePanel {
         boolean changed = !next.keySet().equals(peers.keySet());
         peers.clear();
         peers.putAll(next);
-        status.setText(peers.isEmpty()
-                ? R.string.file_msg_share_waiting : R.string.file_msg_share_tap);
+        updateStatus();
         if (changed) {
             render();
         }
     }
 
+    private void updateStatus() {
+        boolean hasPeer = !peers.isEmpty();
+        if (refreshing) {
+            status.setText(fileCount > 0
+                    ? context.getString(R.string.file_msg_share_refreshing_files, fileCount)
+                    : context.getString(R.string.file_msg_share_refreshing));
+        } else if (fileCount > 0) {
+            status.setText(hasPeer
+                    ? context.getString(R.string.file_msg_share_tap_files, fileCount)
+                    : context.getString(R.string.file_msg_share_waiting_files, fileCount));
+        } else {
+            status.setText(hasPeer
+                    ? R.string.file_msg_share_tap : R.string.file_msg_share_waiting);
+        }
+        status.setTextColor(ContextCompat.getColor(context,
+                hasPeer || refreshing ? R.color.ui_accent : R.color.ui_text_dim));
+        statusDot.setActivated(hasPeer);
+        emptyView.setVisibility(hasPeer ? View.GONE : View.VISIBLE);
+    }
+
+    private void requestRefresh() {
+        if (refreshing) return;
+        refreshing = true;
+        refreshButton.setEnabled(false);
+        refreshButton.setActivated(true);
+        if (refreshSpin == null) {
+            refreshSpin = ObjectAnimator.ofFloat(refreshIcon, View.ROTATION, 0f, 360f);
+            refreshSpin.setDuration(800);
+            refreshSpin.setInterpolator(new LinearInterpolator());
+            refreshSpin.setRepeatCount(ObjectAnimator.INFINITE);
+        }
+        refreshSpin.start();
+        updateStatus();
+        ShareDiscovery.stop();
+        ShareDiscovery.start();
+        handler.removeCallbacks(refreshReset);
+        handler.postDelayed(refreshReset, 1500);
+    }
+
+    private void resetRefresh() {
+        refreshing = false;
+        if (refreshSpin != null) {
+            refreshSpin.cancel();
+            refreshSpin = null;
+            refreshIcon.setRotation(0f);
+        }
+        refreshButton.setActivated(false);
+        refreshButton.setEnabled(true);
+        updateStatus();
+    }
+
     private void render() {
         peersBox.removeAllViews();
-        float density = context.getResources().getDisplayMetrics().density;
+        LayoutInflater inflater = LayoutInflater.from(context);
         for (Map.Entry<String, String[]> entry : peers.entrySet()) {
             final String ip = entry.getValue()[0];
             final String port = entry.getValue()[1];
-            TextView row = new TextView(context);
-            row.setText(entry.getKey());
-            row.setTextSize(13);
-            row.setTextColor(ContextCompat.getColor(context, R.color.ui_text));
-            row.setPadding((int) (10 * density), (int) (10 * density),
-                    (int) (10 * density), (int) (10 * density));
-            row.setBackgroundResource(R.drawable.bg_lan_field);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.topMargin = (int) (6 * density);
-            row.setLayoutParams(lp);
+            View row = inflater.inflate(R.layout.item_share_peer, peersBox, false);
+            ((TextView) row.findViewById(R.id.share_peer_ip)).setText(ip);
+            ((TextView) row.findViewById(R.id.share_peer_port))
+                    .setText(context.getString(R.string.file_msg_peer_port_label, port));
+            row.findViewById(R.id.share_peer_dot).setActivated(true);
             row.setOnClickListener(v -> listener.onDeviceSelected(ip, port));
             peersBox.addView(row);
         }

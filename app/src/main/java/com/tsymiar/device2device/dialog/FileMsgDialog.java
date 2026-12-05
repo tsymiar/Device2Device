@@ -137,6 +137,7 @@ public class FileMsgDialog extends DialogFragment {
     private long lastProgressBytes = 0;
     private long lastProgressTime = 0;
     private int lastLoggedPct = -1;
+    private volatile int frozenPct = 0;
 
     private final ActivityResultLauncher<Intent> filePickerLauncher = registerForActivityResult(
             new ActivityResultContracts.StartActivityForResult(),
@@ -505,7 +506,16 @@ public class FileMsgDialog extends DialogFragment {
                 pendingDeleteFile = null;
                 appendLog(ret >= 0 ? "Partial deleted on peer: " + name
                         : "Delete partial failed (code " + ret + ")");
-                if (getActivity() != null) getActivity().runOnUiThread(this::updateUI);
+                if (getActivity() != null) getActivity().runOnUiThread(() -> {
+                    if (ret >= 0) {
+                        frozenPct = 0;
+                        if (pbTransfer != null) {
+                            pbTransfer.setVisibility(View.GONE);
+                            pbTransfer.setProgress(0);
+                        }
+                    }
+                    updateUI();
+                });
             }, "file-msg-delete").start();
         });
 
@@ -1120,14 +1130,22 @@ public class FileMsgDialog extends DialogFragment {
                 lastProgressBytes = 0;
                 lastProgressTime = 0;
                 lastLoggedPct = -1;
+                frozenPct = 0;
             }
             // 终态里只有「断开」收进度条；取消按设计冻结在最后位置
+            boolean cancelledEvent = event == Progress.EVT_TRANSFER_CANCELLED;
             boolean terminal = event == Progress.EVT_TRANSFER_COMPLETE
                     || event == Progress.EVT_DISCONNECTED;
             boolean ongoing = !terminal && total > 0 && current < total;
+            if (ongoing) {
+                frozenPct = (int) (current * 100 / total);
+            }
             if (pbTransfer != null) {
-                // total<=0 是纯状态消息（客户端上下线等），没有进度可言，直接收起进度条
-                if (!ongoing) {
+                if (cancelledEvent) {
+                    pbTransfer.setVisibility(View.VISIBLE);
+                    pbTransfer.setProgress(frozenPct);
+                } else if (!ongoing) {
+                    // total<=0 是纯状态消息（客户端上下线等），没有进度可言，直接收起进度条
                     pbTransfer.setVisibility(View.GONE);
                 } else {
                     pbTransfer.setVisibility(View.VISIBLE);

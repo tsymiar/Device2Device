@@ -9,6 +9,7 @@ import android.net.Uri;
 import android.net.wifi.WifiManager;
 import android.os.Bundle;
 import android.view.Window;
+import android.view.WindowManager;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
@@ -37,7 +38,7 @@ public class SharePickerDialog extends Dialog {
         super(context);
         this.filePaths = new ArrayList<>(paths);
         this.onClosed = onClosed;
-        this.panel = new ShareDevicePanel(context, new ShareDevicePanel.Listener() {
+        this.panel = new ShareDevicePanel(context, filePaths.size(), new ShareDevicePanel.Listener() {
             @Override
             public void onDeviceSelected(String ip, String port) {
                 sendTo(ip, port);
@@ -88,7 +89,15 @@ public class SharePickerDialog extends Dialog {
         Window window = getWindow();
         if (window != null) {
             window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            WindowManager.LayoutParams lp = window.getAttributes();
+            lp.width = Math.min((int) (340 * getContext().getResources()
+                    .getDisplayMetrics().density),
+                    getContext().getResources().getDisplayMetrics().widthPixels - 32);
+            lp.height = WindowManager.LayoutParams.WRAP_CONTENT;
+            window.setAttributes(lp);
+            window.setDimAmount(0.4f);
         }
+        setCanceledOnTouchOutside(true);
         acquireLock();
         panel.start();
     }

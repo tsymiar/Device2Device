@@ -42,6 +42,7 @@ public class ShareSendService extends Service {
     private volatile boolean cancelled;
     private volatile int fileIndex;
     private volatile int fileTotal;
+    private volatile int lastPct;
     private volatile String currentFile = "";
     private volatile String peer = "";
     private Thread worker;
@@ -84,7 +85,11 @@ public class ShareSendService extends Service {
             cancelRequested = true;
             // 立刻让 native 在下一个分片边界停下
             new Thread(NetworkWrapper::cancelFileTransfer, "share-cancel").start();
-            updateNotification(getString(R.string.file_msg_share_cancelling), 0, true, true);
+            long[] progress = readProgress();
+            if (progress[1] > 0) {
+                lastPct = (int) (progress[0] * 100 / progress[1]);
+            }
+            updateNotification(getString(R.string.file_msg_share_cancelling), lastPct, true, true);
             return START_NOT_STICKY;
         }
         if (ACTION_DELETE.equals(action)) {
@@ -101,8 +106,9 @@ public class ShareSendService extends Service {
             }
             peer = ip + ":" + port;
             fileTotal = files.size();
+            lastPct = 0;
             startForeground(NOTIFICATION_ID, buildNotification(
-                    getString(R.string.file_msg_share_starting, peer), 0, false, true));
+                    getString(R.string.file_msg_share_starting, peer), -1, false, true));
             startWorker(ip, port, files);
         }
         return START_NOT_STICKY;
@@ -143,7 +149,7 @@ public class ShareSendService extends Service {
         if (cancelled) {
             // 保留连接：对端还挂着半截文件，等用户决定是否删除
             updateNotification(getString(R.string.file_msg_share_cancelled, currentFile),
-                    0, true, false);
+                    lastPct, true, false);
             handler.postDelayed(this::disconnectAndStop, DELETE_GRACE_MS);
             return;
         }
@@ -162,6 +168,7 @@ public class ShareSendService extends Service {
             if (worker == null || !worker.isAlive() || cancelled || cancelRequested) return;
             long[] progress = readProgress();
             int pct = progress[1] > 0 ? (int) (progress[0] * 100 / progress[1]) : 0;
+            lastPct = pct;
             updateNotification(getString(R.string.file_msg_share_notify_progress,
                     fileIndex + 1, fileTotal, currentFile, pct), pct, true, true);
             handler.postDelayed(this, 500);
@@ -188,6 +195,7 @@ public class ShareSendService extends Service {
         new Thread(() -> {
             int ret = name == null || name.isEmpty() ? -1 : NetworkWrapper.deletePartialFile(name);
             Log.i(TAG, "deletePartialFile(" + name + ")=" + ret);
+            updateNotification(getString(R.string.file_msg_share_deleted), -1, false, false);
             disconnectAndStop();
         }, "share-delete").start();
     }
@@ -195,7 +203,7 @@ public class ShareSendService extends Service {
     private void finishWith(String text, boolean success) {
         handler.removeCallbacks(progressTick);
         handler.removeCallbacksAndMessages(null);
-        updateNotification(text, success ? 100 : 0, false, true);
+        updateNotification(text, success ? 100 : -1, false, true);
         new Thread(NetworkWrapper::disconnectFileMsg, "share-disconnect").start();
         // 结果留几秒再收起
         handler.postDelayed(this::stopSelf, success ? 4000 : 8000);
@@ -233,10 +241,8 @@ public class ShareSendService extends Service {
                 .setOnlyAlertOnce(true)
                 .setOngoing(ongoing)
                 .setShowWhen(false);
-        if (pct > 0) {
+        if (pct >= 0) {
             builder.setProgress(100, pct, false);
-        } else if (ongoing) {
-            builder.setProgress(0, 0, true);
         }
         if (withCancel) {
             PendingIntent cancel = PendingIntent.getService(this, 1,

@@ -11,6 +11,8 @@ import android.view.Gravity;
 import android.view.WindowManager;
 import android.widget.Toast;
 
+import androidx.core.view.ViewCompat;
+
 import com.tsymiar.device2device.R;
 import com.tsymiar.device2device.service.ShareSendService;
 import com.tsymiar.device2device.utils.ShareDiscovery;
@@ -53,7 +55,7 @@ public final class ShareDeviceOverlay {
         if (!ShareDiscovery.isRunning()) {
             ShareDiscovery.start();
         }
-        this.panel = new ShareDevicePanel(context, new ShareDevicePanel.Listener() {
+        this.panel = new ShareDevicePanel(context, paths.size(), new ShareDevicePanel.Listener() {
             @Override
             public void onDeviceSelected(String ip, String port) {
                 sendTo(ip, port);
@@ -69,9 +71,11 @@ public final class ShareDeviceOverlay {
     private void open() {
         acquireLock();
         panel.start();
+        ViewCompat.setElevation(panel.getView(),
+                6 * context.getResources().getDisplayMetrics().density);
         WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
-                Math.min((int) (300 * context.getResources().getDisplayMetrics().density),
-                        context.getResources().getDisplayMetrics().widthPixels - 64),
+                Math.min((int) (320 * context.getResources().getDisplayMetrics().density),
+                        context.getResources().getDisplayMetrics().widthPixels - 32),
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                         ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY

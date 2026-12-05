@@ -874,7 +874,7 @@ public final class QuoteSource {
             case BINANCE:
                 return "加密货币：BTCUSDT / ETHUSDT";
             default:
-                return "自动识别：紫金矿业 / 601899 / BTCUSDT / 沪金 / 伦敦金";
+                return "自动识别：工商银行 / 601899 / BTCUSDT / 沪金 / 伦敦金";
         }
     }
 
@@ -883,7 +883,7 @@ public final class QuoteSource {
             case ASTOCK:
                 return "sh601899";
             case GOLDSET:
-                return "AU0";
+                return "XAU";
             case OILSET:
                 return "CL";
             case TENCENT:
@@ -907,7 +907,7 @@ public final class QuoteSource {
             case BINANCE:
                 return "BTCUSDT";
             default:
-                return "sh601899";
+                return "sh601398";
         }
     }
 
