@@ -5,7 +5,9 @@ import static com.tsymiar.device2device.activity.SelectActivity.RequestAudio;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.database.Cursor;
 import android.graphics.PixelFormat;
 import android.media.AudioFormat;
@@ -23,14 +25,19 @@ import android.provider.OpenableColumns;
 import android.provider.Settings;
 import android.speech.RecognizerIntent;
 import android.text.Editable;
+import android.text.Spanned;
 import android.text.TextUtils;
 import android.text.TextWatcher;
+import android.text.method.LinkMovementMethod;
+import android.text.style.ClickableSpan;
+import android.text.style.ForegroundColorSpan;
 import android.util.DisplayMetrics;
 import android.util.Log;
 import android.view.View;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.CheckBox;
+import android.widget.CompoundButton;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.SeekBar;
@@ -40,6 +47,8 @@ import android.widget.Toast;
 
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.appcompat.widget.Toolbar;
+import androidx.constraintlayout.widget.ConstraintLayout;
 import androidx.annotation.NonNull;
 import androidx.annotation.RequiresApi;
 import androidx.appcompat.app.AlertDialog;
@@ -47,21 +56,27 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
 
 import com.google.android.material.button.MaterialButton;
+import com.google.android.material.switchmaterial.SwitchMaterial;
 import com.tsymiar.device2device.R;
+import com.tsymiar.device2device.utils.AudioProcessor;
 import com.tsymiar.device2device.utils.AppDataPaths;
 import com.tsymiar.device2device.utils.LocalFile;
 import com.tsymiar.device2device.utils.SamplePlayer;
 import com.tsymiar.device2device.utils.SoundRecord;
 import com.tsymiar.device2device.utils.WaveCanvas;
+import com.tsymiar.device2device.view.AudioPreviewView;
 import com.tsymiar.device2device.view.DecibelView;
 import com.tsymiar.device2device.view.WaveSurface;
 import com.tsymiar.device2device.view.WaveformsView;
 
-import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.lang.ref.WeakReference;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.Locale;
 
@@ -91,6 +106,26 @@ public class WaveActivity extends AppCompatActivity {
     private static final int REQUEST_CODE_PICK_AUDIO = 102;
     private static final int MSG_UPDATE_WAV = 100;
     private static final int MSG_UPDATE_STATUS = 101;
+    private static final int MSG_TASK_PROGRESS = 102;
+    private static final int MSG_TASK_DONE = 103;
+
+    /** 状态栏中的一类可取消进度任务 */
+    private static class ProgressTask {
+        final String key;
+        final String label;
+        int percent = -1;
+        Runnable cancel;
+
+        ProgressTask(String key, String label) {
+            this.key = key;
+            this.label = label;
+        }
+    }
+
+    private final java.util.LinkedHashMap<String, ProgressTask> mProgressTasks =
+            new java.util.LinkedHashMap<>();
+    /** 无进度任务时状态栏显示的普通文本 */
+    private String mStatusText = "";
 
     private WaveSurface mWaveView;
     private WaveformsView mWaveform;
@@ -105,6 +140,9 @@ public class WaveActivity extends AppCompatActivity {
     private MaterialButton mZoomOutBtn;
     private MaterialButton mTimeInBtn;
     private MaterialButton mTimeOutBtn;
+    private MaterialButton mFullscreenBtn;
+    private Toolbar mToolbar;
+    private boolean mFullscreen;
     private TextView mTimeLabel;
     /** 文件模式信息区：格式、时长、采样率与手势提示 */
     private View mFileInfoCard;
@@ -113,11 +151,52 @@ public class WaveActivity extends AppCompatActivity {
     private TextView mFileInfoHint;
     private MaterialButton mPlayToggleBtn;
     private MaterialButton mSpeedBtn;
+    private MaterialButton mCancelLoadBtn;
     private SeekBar mSeekProgress;
     private SeekBar mSeekGain;
     private TextView mTimeCurrent;
     private TextView mTimeTotal;
     private TextView mGainLabel;
+    private MaterialButton mProcessBtn;
+    private MaterialButton mExportBtn;
+    private boolean mExportWav = true;
+    private Thread mProcessThread;
+    private volatile boolean mProcessingKeepGoing;
+    private Thread mExportThread;
+    private volatile boolean mExportingKeepGoing;
+    private View mProcessCard;
+    private View mProcessPanel;
+    private File mPreviewSource;
+    private File mPreviewProcessed;
+    private Runnable mPreviewRunnable;
+    private Runnable mPendingPreview;
+    private Thread mPreviewThread;
+    private int mPreviewSeq;
+    private int mPreviewGen;
+    private short[][] mPreviewBeforeEnv;
+    private int mPreviewStartMs;
+    private int mPreviewEndMs;
+    private short[] mPreviewPlayPcm;
+    private int mPreviewPlaySampleRate;
+    private int mPreviewPlayChannels;
+    private SamplePlayer mPreviewPlayer;
+    private MaterialButton mPreviewPlayBtn;
+    private final Runnable mPreviewProgressRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (mPreviewPlayer == null || !mPreviewPlayer.isPlaying()) return;
+            AudioPreviewView preview = mProcessPanel != null
+                    ? mProcessPanel.findViewById(R.id.audio_preview) : null;
+            if (preview != null && mPreviewPlayPcm != null && mPreviewPlayPcm.length > 0) {
+                int frames = mPreviewPlayPcm.length / Math.max(1, mPreviewPlayChannels);
+                int totalMs = (int) ((long) frames * 1000 / Math.max(1, mPreviewPlaySampleRate));
+                int posMs = mPreviewPlayer.getCurrentPosition();
+                preview.setPlayProgress(totalMs > 0
+                        ? Math.max(0f, Math.min(1f, posMs / (float) totalMs)) : 0f);
+            }
+            handler.postDelayed(this, 50);
+        }
+    };
     /** 保存到本地：复选框 + 路径/采样率/声道配置面板 */
     private CheckBox mSaveChk;
     private View mSaveConfig;
@@ -134,12 +213,19 @@ public class WaveActivity extends AppCompatActivity {
     private File mFile;
     private Thread mLoadSoundFileThread;
     private SoundRecord mSoundRecord;
-    private boolean mLoadingKeepGoing;
+    private volatile boolean mLoadingKeepGoing;
     private static SamplePlayer mPlayer;
     private float mDensity;
     private int mPlayFullMillis;
 
     private final WaveHandler handler = new WaveHandler(this);
+    private final ActivityResultLauncher<Intent> exportLauncher = registerForActivityResult(
+            new ActivityResultContracts.StartActivityForResult(), result -> {
+                Intent data = result.getData();
+                if (result.getResultCode() == RESULT_OK && data != null && data.getData() != null) {
+                    exportAudioTo(data.getData(), mExportWav);
+                }
+            });
 
     /**
      * 静态内部类 Handler 避免内存泄漏
@@ -160,8 +246,24 @@ public class WaveActivity extends AppCompatActivity {
             switch (msg.what) {
                 case MSG_UPDATE_STATUS:
                     if (msg.obj != null) {
-                        activity.mStatView.setText(String.valueOf(msg.obj));
+                        activity.mStatusText = String.valueOf(msg.obj);
+                        if (activity.mProgressTasks.isEmpty()) {
+                            activity.mStatView.setText(activity.mStatusText);
+                        }
                     }
+                    break;
+                case MSG_TASK_PROGRESS: {
+                    String key = (String) msg.obj;
+                    ProgressTask task = activity.mProgressTasks.get(key);
+                    if (task != null) {
+                        task.percent = msg.arg1;
+                        activity.renderStatusBar();
+                    }
+                    break;
+                }
+                case MSG_TASK_DONE:
+                    activity.mProgressTasks.remove((String) msg.obj);
+                    activity.renderStatusBar();
                     break;
                 case MSG_UPDATE_WAV:
                     activity.updatePlaybackProgress();
@@ -169,6 +271,68 @@ public class WaveActivity extends AppCompatActivity {
                     break;
             }
         }
+    }
+
+    /** 注册并显示一个可取消的进度任务，cancel 在 UI 线程调用 */
+    private void beginTask(String key, String label, int percent, Runnable cancel) {
+        ProgressTask task = new ProgressTask(key, label);
+        task.percent = percent;
+        task.cancel = cancel;
+        mProgressTasks.put(key, task);
+        renderStatusBar();
+    }
+
+    private void updateTask(String key, int percent) {
+        Message msg = handler.obtainMessage(MSG_TASK_PROGRESS, percent, 0, key);
+        handler.sendMessage(msg);
+    }
+
+    private void endTask(String key) {
+        handler.sendMessage(handler.obtainMessage(MSG_TASK_DONE, key));
+    }
+
+    /** 把所有活跃进度拼到一行，每项后跟可点击的 [取消] */
+    @SuppressLint("SetTextI18n")
+    private void renderStatusBar() {
+        if (mStatView == null) return;
+        if (mProgressTasks.isEmpty()) {
+            mStatView.setText(mStatusText);
+            return;
+        }
+        android.text.SpannableStringBuilder builder = new android.text.SpannableStringBuilder();
+        boolean first = true;
+        for (ProgressTask task : mProgressTasks.values()) {
+            if (task.percent < 0) continue;
+            if (!first) builder.append("   ");
+            first = false;
+            int start = builder.length();
+            builder.append(task.label).append(" ").append(String.valueOf(task.percent))
+                    .append("%  ");
+            builder.setSpan(new ForegroundColorSpan(
+                            androidx.core.content.ContextCompat.getColor(this, R.color.wave_preview)),
+                    start, builder.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            final String key = task.key;
+            int cancelStart = builder.length();
+            builder.append("[取消]");
+            int cancelEnd = builder.length();
+            builder.setSpan(new ClickableSpan() {
+                @Override
+                public void onClick(View widget) {
+                    ProgressTask t = mProgressTasks.get(key);
+                    if (t != null && t.cancel != null) t.cancel.run();
+                }
+            }, cancelStart, cancelEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            builder.setSpan(new ForegroundColorSpan(
+                            androidx.core.content.ContextCompat.getColor(this,
+                                    android.R.color.holo_red_dark)),
+                    cancelStart, cancelEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        if (first) {
+            mStatView.setText(mStatusText);
+            return;
+        }
+        mStatView.setText(builder);
+        mStatView.setMovementMethod(LinkMovementMethod.getInstance());
     }
 
     @SuppressLint("SetTextI18n")
@@ -182,6 +346,8 @@ public class WaveActivity extends AppCompatActivity {
     }
 
     private void initViews() {
+        mToolbar = findViewById(R.id.wave_toolbar);
+        if (mToolbar != null) setSupportActionBar(mToolbar);
         mWaveView = findViewById(R.id.wave_surface);
         if (mWaveView != null) {
             mWaveView.setLineOff(42);
@@ -202,18 +368,44 @@ public class WaveActivity extends AppCompatActivity {
         mTimeInBtn = findViewById(R.id.wave_time_in);
         mTimeOutBtn = findViewById(R.id.wave_time_out);
         mTimeLabel = findViewById(R.id.wave_time_label);
+        mWaveform.setOnViewChangeListener((amplitude, timebase) -> {
+            updateZoomLabels();
+            if (mProcessCard != null && mProcessCard.getVisibility() == View.VISIBLE
+                    && mPreviewRunnable != null) {
+                requestProcessPreview();
+            }
+        });
+        mWaveform.setOnSeekListener(msecs -> {
+            int target = Math.max(0, Math.min(mPlayFullMillis, msecs));
+            mWaveform.setPlayback(target);
+            if (mSeekProgress != null) mSeekProgress.setProgress(target);
+            setTimeText(mTimeCurrent, target);
+            if (mPlayer == null) return;
+            mPlayer.seekTo(target);
+            handler.removeMessages(MSG_UPDATE_WAV);
+            handler.sendEmptyMessage(MSG_UPDATE_WAV);
+        });
         mFileInfoCard = findViewById(R.id.file_info_card);
         mFileInfoTitle = findViewById(R.id.file_info_title);
         mFileInfoDetail = findViewById(R.id.file_info_detail);
         mFileInfoHint = findViewById(R.id.file_info_hint);
         mPlayToggleBtn = findViewById(R.id.btn_play_toggle);
         mSpeedBtn = findViewById(R.id.btn_speed);
+
         mSeekProgress = findViewById(R.id.seek_progress);
         mSeekGain = findViewById(R.id.seek_gain);
         mTimeCurrent = findViewById(R.id.tv_time_current);
         mTimeTotal = findViewById(R.id.tv_time_total);
         mGainLabel = findViewById(R.id.tv_gain);
-
+        mProcessBtn = findViewById(R.id.btn_audio_process);
+        if (mProcessBtn != null) {
+            mProcessBtn.setOnClickListener(v -> toggleAudioProcessPanel());
+        }
+        setupAudioProcessPanel();
+        mExportBtn = findViewById(R.id.btn_export_audio);
+        if (mExportBtn != null) {
+            mExportBtn.setOnClickListener(v -> showExportFormatDialog());
+        }
         mSaveChk = findViewById(R.id.chk_save_local);
         mSaveConfig = findViewById(R.id.wave_save_config);
         mSavePathText = findViewById(R.id.tv_save_path);
@@ -236,7 +428,8 @@ public class WaveActivity extends AppCompatActivity {
                     if (!mSeeking) return;
                     setTimeText(mTimeCurrent, progress);
                     // 拖动时波形上的播放指示线跟着走
-                    mWaveform.setPlayback(mWaveform.millisecsToPixels(progress));
+                    mWaveform.centerOnMillis(progress);
+                    mWaveform.setPlayback(progress);
                 }
 
                 @Override
@@ -247,6 +440,8 @@ public class WaveActivity extends AppCompatActivity {
                 @Override
                 public void onStopTrackingTouch(SeekBar seekBar) {
                     mSeeking = false;
+                    mWaveform.centerOnMillis(seekBar.getProgress());
+                    mWaveform.setPlayback(seekBar.getProgress());
                     if (mPlayer == null) return;
                     mPlayer.seekTo(seekBar.getProgress());
                     handler.removeMessages(MSG_UPDATE_WAV);
@@ -268,38 +463,51 @@ public class WaveActivity extends AppCompatActivity {
                 public void onStopTrackingTouch(SeekBar seekBar) { }
             });
         }
-
         // 幅度（Y 轴）缩放：最大 20×
         mZoomInBtn.setOnClickListener(v -> {
-            if (mWaveCanvas != null) {
+            if (mWaveCanvas != null && mWaveCanvas.mIsRecording()) {
                 mWaveCanvas.zoomIn(0.25f);
-                updateZoomLabels();
+            } else {
+                mWaveform.zoomAmplitudeIn();
             }
+            updateZoomLabels();
         });
         mZoomOutBtn.setOnClickListener(v -> {
-            if (mWaveCanvas != null) {
+            if (mWaveCanvas != null && mWaveCanvas.mIsRecording()) {
                 mWaveCanvas.zoomOut(0.25f);
-                updateZoomLabels();
+            } else {
+                mWaveform.zoomAmplitudeOut();
             }
-        });
         // 时基（X 轴）缩放：一屏时间越短，波形细节越多
+            updateZoomLabels();
+        });
         mTimeInBtn.setOnClickListener(v -> {
-            if (mWaveCanvas != null) {
+            if (mWaveCanvas != null && mWaveCanvas.mIsRecording()) {
                 mWaveCanvas.zoomTimeIn(0.5f);
-                updateZoomLabels();
+            } else {
+                mWaveform.zoomIn();
             }
+            updateZoomLabels();
         });
         mTimeOutBtn.setOnClickListener(v -> {
-            if (mWaveCanvas != null) {
+            if (mWaveCanvas != null && mWaveCanvas.mIsRecording()) {
                 mWaveCanvas.zoomTimeOut(0.5f);
-                updateZoomLabels();
+            } else {
+                mWaveform.zoomOut();
             }
+            updateZoomLabels();
         });
+        View fitBtn = findViewById(R.id.wave_fit);
+        if (fitBtn != null) fitBtn.setOnClickListener(v -> mWaveform.fitToView());
+        mFullscreenBtn = findViewById(R.id.wave_fullscreen);
+        if (mFullscreenBtn != null) {
+            mFullscreenBtn.setOnClickListener(v -> setFullscreenMode(!mFullscreen));
+        }
 
         findViewById(R.id.wave_read).setOnClickListener(view -> {
             Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-            intent.addCategory(Intent.CATEGORY_OPENABLE);
             // 裸 PCM 常被标成 application/octet-stream，不能只收 audio/*
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
             intent.setType("*/*");
             intent.putExtra(Intent.EXTRA_MIME_TYPES,
                     new String[]{"audio/*", "application/octet-stream"});
@@ -316,8 +524,8 @@ public class WaveActivity extends AppCompatActivity {
                 mWaveCanvas.stopRecording();
                 mWaveCanvas = null;
                 if (mDecibelView != null) {
-                    mDecibelView.reset();
                     // 分贝卡片只在录音中露脸，停下来就收回
+                    mDecibelView.reset();
                     mDecibelView.setVisibility(View.GONE);
                 }
                 mStatView.setVisibility(View.VISIBLE);
@@ -333,8 +541,8 @@ public class WaveActivity extends AppCompatActivity {
                         mPlaying = false;
                         handler.removeMessages(MSG_UPDATE_WAV);
                         setPlayButtonText();
-                    }
                     // 分贝卡片只在录音中露脸（startDrawWave 里会 reset 历史与峰值）
+                    }
                     if (mDecibelView != null) mDecibelView.setVisibility(View.VISIBLE);
                     startDrawWave();
                 }
@@ -383,7 +591,6 @@ public class WaveActivity extends AppCompatActivity {
             @Override
             public void onNothingSelected(android.widget.AdapterView<?> parent) { }
         });
-
         // 文件格式：WAV（默认）只留一个 wav；PCM 只留裸流。配置后录音不再同时落两个文件
         ArrayAdapter<String> formatAdapter = new ArrayAdapter<>(this,
                 R.layout.item_spinner_wave_selected,
@@ -510,7 +717,6 @@ public class WaveActivity extends AppCompatActivity {
         }
         return true;
     }
-
     // ---------- 音频文件加载 & 播放 ----------
 
     /** 解码器抽象：容器走 MediaExtractor，裸 PCM 走 createPcm */
@@ -519,25 +725,23 @@ public class WaveActivity extends AppCompatActivity {
     }
 
     private void loadWaveFile(String filePath) {
-        Log.i(TAG, "loadWaveFile path=" + filePath);
         // 裸 PCM 没有文件头，必须问清采样率/声道；其余格式按魔数识别的扩展名交给 MediaExtractor
+        Log.i(TAG, "loadWaveFile path=" + filePath);
         if (filePath.toLowerCase(Locale.ROOT).endsWith(".pcm")) {
             showPcmFormatPicker(filePath);
             return;
         }
         startAudioLoad(() -> SoundRecord.create(filePath, fraction -> {
-            handler.sendMessage(handler.obtainMessage(MSG_UPDATE_STATUS,
-                    String.format(Locale.getDefault(), "加载中 %d%%", (int) (fraction * 100))));
-            return true;
+            updateTask("load", (int) (fraction * 100));
+            return mLoadingKeepGoing;
         }));
     }
 
     private void loadPcmFile(String path, int sampleRate, int channels) {
         Log.i(TAG, "loadPcmFile path=" + path + " rate=" + sampleRate + " ch=" + channels);
         startAudioLoad(() -> SoundRecord.createPcm(path, sampleRate, channels, fraction -> {
-            handler.sendMessage(handler.obtainMessage(MSG_UPDATE_STATUS,
-                    String.format(Locale.getDefault(), "加载中 %d%%", (int) (fraction * 100))));
-            return true;
+            updateTask("load", (int) (fraction * 100));
+            return mLoadingKeepGoing;
         }));
     }
 
@@ -566,11 +770,11 @@ public class WaveActivity extends AppCompatActivity {
     private void startAudioLoad(SoundLoader loader) {
         Log.i(TAG, "startAudioLoad begin");
         mLoadingKeepGoing = true;
-        handler.sendMessage(handler.obtainMessage(MSG_UPDATE_STATUS, ""));
+        beginTask("load", "加载", 0, this::cancelAudioLoad);
         mLoadSoundFileThread = new Thread(() -> {
-            SoundRecord record;
             try {
-                record = loader.load();
+                SoundRecord record = loader.load();
+                if (!mLoadingKeepGoing) return;
                 if (record == null) {
                     Log.e(TAG, "startAudioLoad: decode returned null");
                     handler.sendMessage(handler.obtainMessage(MSG_UPDATE_STATUS,
@@ -580,15 +784,12 @@ public class WaveActivity extends AppCompatActivity {
                 Log.i(TAG, "decoded type=" + record.getFiletype() + " samples="
                         + record.getNumSamples() + " rate=" + record.getSampleRate()
                         + " ch=" + record.getChannels());
-                mPlayer = new SamplePlayer(record);
-                Log.i(TAG, "SamplePlayer created");
-            } catch (final Exception e) {
-                Log.e(TAG, "startAudioLoad failed", e);
-                handler.sendMessage(handler.obtainMessage(MSG_UPDATE_STATUS, e.toString()));
-                return;
-            }
-
-            if (mLoadingKeepGoing) {
+                SamplePlayer player = new SamplePlayer(record);
+                if (!mLoadingKeepGoing) {
+                    player.release();
+                    return;
+                }
+                mPlayer = player;
                 runOnUiThread(() -> {
                     mSoundRecord = record;
                     mWaveform.setSoundFile(record);
@@ -603,9 +804,24 @@ public class WaveActivity extends AppCompatActivity {
                     if (mPlayer != null) mPlayer.setSpeed(mPlaySpeed);
                     playWaveAudio(0);
                 });
+            } catch (final Exception e) {
+                if (mLoadingKeepGoing) {
+                    Log.e(TAG, "startAudioLoad failed", e);
+                    handler.sendMessage(handler.obtainMessage(MSG_UPDATE_STATUS, e.toString()));
+                }
+            } finally {
+                endTask("load");
             }
         });
         mLoadSoundFileThread.start();
+    }
+
+    /** 取消正在进行的音频加载 */
+    private void cancelAudioLoad() {
+        if (!mLoadingKeepGoing) return;
+        mLoadingKeepGoing = false;
+        if (mLoadSoundFileThread != null) mLoadSoundFileThread.interrupt();
+        endTask("load");
     }
 
     /** 显示文件信息与播放控制 */
@@ -613,6 +829,21 @@ public class WaveActivity extends AppCompatActivity {
     private void showFileInfo(SoundRecord record) {
         if (mFileInfoCard == null) return;
         mFileInfoCard.setVisibility(View.VISIBLE);
+        if (mProcessCard != null) mProcessCard.setVisibility(View.GONE);
+        View voiceArea = findViewById(R.id.voice_area);
+        View saveBox = findViewById(R.id.wave_save_box);
+        if (voiceArea != null) voiceArea.setVisibility(View.VISIBLE);
+        if (saveBox != null) saveBox.setVisibility(View.VISIBLE);
+        if (mProcessBtn != null) mProcessBtn.setText(R.string.audio_process_title);
+        if (mPreviewRunnable != null) mWaveform.removeCallbacks(mPreviewRunnable);
+        mPreviewSeq++;
+        mWaveform.clearPreviewEnvelope();
+        if (mZoomBar != null) mZoomBar.setVisibility(View.VISIBLE);
+        if (mSeekGain != null && mSeekGain.getProgress() == 0) {
+            mSeekGain.setProgress(100);
+        }
+        if (mProcessBtn != null) mProcessBtn.setEnabled(true);
+        if (mExportBtn != null) mExportBtn.setEnabled(true);
         if (mFileInfoTitle != null) {
             mFileInfoTitle.setText(getString(R.string.audio_file_title,
                     record.getFiletype().toUpperCase(Locale.ROOT)));
@@ -670,24 +901,28 @@ public class WaveActivity extends AppCompatActivity {
         setPlayButtonText();
     }
 
-    /** 倍速循环 0.5× → 1× → 2×，播放指示线由 SamplePlayer 的进度自然反映 */
+    /** 倍速循环 1× → 2× → 0.5×，播放指示线由 SamplePlayer 的进度自然反映 */
     private void cycleSpeed() {
-        float[] speeds = {0.5f, 1f, 2f};
-        int next = 0;
-        for (float s : speeds) {
-            if (Math.abs(s - mPlaySpeed) < 0.01f) break;
-            next++;
+        float[] speeds = {1f, 2f, 0.5f};
+        int current = 0;
+        for (int i = 0; i < speeds.length; i++) {
+            if (Math.abs(speeds[i] - mPlaySpeed) < 0.01f) {
+                current = i;
+                break;
+            }
         }
-        mPlaySpeed = speeds[next % speeds.length];
+        mPlaySpeed = speeds[(current + 1) % speeds.length];
         if (mPlayer != null) mPlayer.setSpeed(mPlaySpeed);
         if (mSpeedBtn != null) {
-            mSpeedBtn.setText(String.format(Locale.getDefault(), "速度 %.1f×", mPlaySpeed));
+            mSpeedBtn.setText(getString(R.string.audio_speed_format, mPlaySpeed));
         }
     }
 
     /**
      * 音量 0~100% 控制播放增益；波形显示增益允许放大到 200%，
      * 所以波形高度会直接跟着滑杆变化，方便看安静片段。
+     * 音量 0~100% 控制播放增益；波形显示增益可放大到 1000%，
+     * 方便查看降噪/滤波后变小的片段，超过画布高度的部分会被裁切。
      */
     private void applyGain(int percent) {
         float gain = percent / 100f;
@@ -696,6 +931,539 @@ public class WaveActivity extends AppCompatActivity {
         if (mGainLabel != null) {
             mGainLabel.setText(String.format(Locale.getDefault(), "%d%%", percent));
         }
+    }
+
+    /** 滤波类型顺序与 dialog_audio_process.xml 的 entries 保持一致 */
+    private static final AudioProcessor.FilterType[] FILTER_TYPES = {
+            AudioProcessor.FilterType.NONE,
+            AudioProcessor.FilterType.LOW_PASS,
+            AudioProcessor.FilterType.HIGH_PASS,
+            AudioProcessor.FilterType.BAND_PASS
+    };
+
+    /** 处理面板内嵌在文件卡片里，只初始化一次控制器 */
+    private void setupAudioProcessPanel() {
+        mProcessCard = findViewById(R.id.audio_process_card);
+        mProcessPanel = findViewById(R.id.audio_process_panel);
+        if (mProcessPanel == null) return;
+
+        final AudioPreviewView previewView = mProcessPanel.findViewById(R.id.audio_preview);
+        mPreviewPlayBtn = mProcessPanel.findViewById(R.id.btn_audio_preview_play);
+        if (mPreviewPlayBtn != null) {
+            mPreviewPlayBtn.setOnClickListener(v -> togglePreviewPlayback());
+        }
+        final Spinner filterSpin = mProcessPanel.findViewById(R.id.sp_audio_filter);
+        final SeekBar cutoffBar = mProcessPanel.findViewById(R.id.seek_audio_cutoff);
+        final TextView cutoffLabel = mProcessPanel.findViewById(R.id.tv_audio_cutoff);
+        final SwitchMaterial denoiseSwitch = mProcessPanel.findViewById(R.id.switch_audio_denoise);
+        final SeekBar strengthBar = mProcessPanel.findViewById(R.id.seek_audio_strength);
+        final TextView strengthLabel = mProcessPanel.findViewById(R.id.tv_audio_strength);
+        final SwitchMaterial voiceSwitch = mProcessPanel.findViewById(R.id.switch_audio_voice);
+        final SeekBar voiceStrengthBar = mProcessPanel.findViewById(R.id.seek_audio_voice_strength);
+        final TextView voiceStrengthLabel = mProcessPanel.findViewById(R.id.tv_audio_voice_strength);
+        final SwitchMaterial repeatSwitch = mProcessPanel.findViewById(R.id.switch_audio_repeat);
+        final SeekBar repeatStrengthBar = mProcessPanel.findViewById(R.id.seek_audio_repeat_strength);
+        final TextView repeatStrengthLabel = mProcessPanel.findViewById(R.id.tv_audio_repeat_strength);
+        final SwitchMaterial highFreqSwitch = mProcessPanel.findViewById(R.id.switch_audio_high_freq);
+        final SeekBar highFreqStrengthBar =
+                mProcessPanel.findViewById(R.id.seek_audio_high_freq_strength);
+        final TextView highFreqStrengthLabel =
+                mProcessPanel.findViewById(R.id.tv_audio_high_freq_strength);
+        final SwitchMaterial gainSwitch = mProcessPanel.findViewById(R.id.switch_audio_gain);
+        final SeekBar gainBar = mProcessPanel.findViewById(R.id.seek_audio_gain);
+        final TextView gainLabel = mProcessPanel.findViewById(R.id.tv_audio_gain_value);
+        MaterialButton applyBtn = mProcessPanel.findViewById(R.id.btn_audio_process_apply);
+        MaterialButton closeBtn = mProcessPanel.findViewById(R.id.btn_audio_process_close);
+
+        filterSpin.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(android.widget.AdapterView<?> parent, View itemView,
+                                       int position, long id) {
+                requestProcessPreview();
+            }
+
+            @Override
+            public void onNothingSelected(android.widget.AdapterView<?> parent) { }
+        });
+        denoiseSwitch.setOnCheckedChangeListener(
+                (CompoundButton buttonView, boolean isChecked) -> requestProcessPreview());
+        voiceSwitch.setOnCheckedChangeListener(
+                (CompoundButton buttonView, boolean isChecked) -> requestProcessPreview());
+        repeatSwitch.setOnCheckedChangeListener(
+                (CompoundButton buttonView, boolean isChecked) -> requestProcessPreview());
+        highFreqSwitch.setOnCheckedChangeListener(
+                (CompoundButton buttonView, boolean isChecked) -> requestProcessPreview());
+        gainSwitch.setOnCheckedChangeListener(
+                (CompoundButton buttonView, boolean isChecked) -> requestProcessPreview());
+
+        gainLabel.setText(getString(R.string.audio_process_gain_value,
+                gainBar.getProgress() / 100f));
+        voiceStrengthLabel.setText(getString(R.string.audio_process_strength_value,
+                voiceStrengthBar.getProgress()));
+        repeatStrengthLabel.setText(getString(R.string.audio_process_strength_value,
+                repeatStrengthBar.getProgress()));
+        highFreqStrengthLabel.setText(getString(R.string.audio_process_strength_value,
+                highFreqStrengthBar.getProgress()));
+
+        SeekBar.OnSeekBarChangeListener previewListener = new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                if (seekBar == cutoffBar) {
+                    cutoffLabel.setText(getString(R.string.audio_process_cutoff_value,
+                            cutoffFromProgress(progress, mSoundRecord.getSampleRate())));
+                } else if (seekBar == repeatStrengthBar) {
+                    repeatStrengthLabel.setText(getString(R.string.audio_process_strength_value,
+                            progress));
+                } else if (seekBar == voiceStrengthBar) {
+                    voiceStrengthLabel.setText(getString(R.string.audio_process_strength_value,
+                            progress));
+                } else if (seekBar == highFreqStrengthBar) {
+                    highFreqStrengthLabel.setText(getString(R.string.audio_process_strength_value,
+                            progress));
+                } else if (seekBar == gainBar) {
+                    gainLabel.setText(getString(R.string.audio_process_gain_value,
+                            progress / 100f));
+                } else {
+                    strengthLabel.setText(getString(R.string.audio_process_strength_value,
+                            progress));
+                }
+                requestProcessPreview();
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar seekBar) { }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar seekBar) { }
+        };
+        cutoffBar.setOnSeekBarChangeListener(previewListener);
+        strengthBar.setOnSeekBarChangeListener(previewListener);
+        voiceStrengthBar.setOnSeekBarChangeListener(previewListener);
+        repeatStrengthBar.setOnSeekBarChangeListener(previewListener);
+        highFreqStrengthBar.setOnSeekBarChangeListener(previewListener);
+        gainBar.setOnSeekBarChangeListener(previewListener);
+
+        if (applyBtn != null) {
+            applyBtn.setOnClickListener(v -> applyAudioProcessing(
+                    buildProcessOptions(filterSpin, cutoffBar, denoiseSwitch, strengthBar,
+                    voiceSwitch, voiceStrengthBar, repeatSwitch, repeatStrengthBar,
+                    highFreqSwitch, highFreqStrengthBar, gainSwitch, gainBar)));
+        }
+        if (closeBtn != null) closeBtn.setOnClickListener(v -> toggleAudioProcessPanel());
+
+        mPreviewRunnable = () -> {
+            if (mPreviewBeforeEnv == null) {
+                prepareProcessPreviewAsync(this::runPendingPreview);
+            } else {
+                runPendingPreview();
+            }
+        };
+        mPendingPreview = () -> refreshProcessPreview(previewView, mPreviewBeforeEnv,
+                buildProcessOptions(filterSpin, cutoffBar, denoiseSwitch, strengthBar,
+                voiceSwitch, voiceStrengthBar, repeatSwitch, repeatStrengthBar,
+                highFreqSwitch, highFreqStrengthBar, gainSwitch, gainBar),
+                mPreviewStartMs, mPreviewEndMs);
+    }
+
+    private void toggleAudioProcessPanel() {
+        if (mProcessCard == null || mSoundRecord == null) return;
+        boolean show = mProcessCard.getVisibility() != View.VISIBLE;
+        if (show && mPlayer != null && mPlayer.isPlaying()) {
+            mPlayer.pause();
+            mPlaying = false;
+            handler.removeMessages(MSG_UPDATE_WAV);
+            setPlayButtonText();
+        }
+        mProcessCard.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (mFileInfoCard != null) mFileInfoCard.setVisibility(show ? View.GONE : View.VISIBLE);
+        View voiceArea = findViewById(R.id.voice_area);
+        View saveBox = findViewById(R.id.wave_save_box);
+        View readBtn = findViewById(R.id.wave_read);
+        View recordBtn = findViewById(R.id.wave_record);
+        View saveLocal = findViewById(R.id.chk_save_local);
+        if (voiceArea != null) voiceArea.setVisibility(show ? View.GONE : View.VISIBLE);
+        if (saveBox != null) saveBox.setVisibility(show ? View.GONE : View.VISIBLE);
+        if (readBtn != null) readBtn.setVisibility(show ? View.GONE : View.VISIBLE);
+        if (recordBtn != null) recordBtn.setVisibility(show ? View.GONE : View.VISIBLE);
+        if (saveLocal != null) saveLocal.setVisibility(show ? View.GONE : View.VISIBLE);
+        if (mProcessBtn != null) {
+            mProcessBtn.setText(show ? R.string.audio_process_close : R.string.audio_process_title);
+        }
+        if (show) {
+            mWaveform.post(() -> {
+                if (mProcessCard == null || mProcessCard.getVisibility() != View.VISIBLE) return;
+                mPreviewBeforeEnv = null;
+                prepareProcessPreviewAsync(this::runPendingPreview);
+            });
+        } else {
+            stopPreviewPlayback();
+            mWaveform.removeCallbacks(mPreviewRunnable);
+            mPreviewSeq++;
+            mWaveform.clearPreviewEnvelope();
+        }
+    }
+
+    /** 主线程只取范围并派发，拷贝片段与建包络放到后台线程，避免 ANR */
+    private void prepareProcessPreviewAsync(Runnable onReady) {
+        if (mSoundRecord == null || mProcessPanel == null) {
+            Log.w(TAG, "prepare preview skipped: record=" + (mSoundRecord != null)
+                    + " panel=" + (mProcessPanel != null));
+            handler.sendMessage(handler.obtainMessage(MSG_UPDATE_STATUS, "预览面板未就绪"));
+            return;
+        }
+        int[] range = mWaveform.getVisibleRangeMs();
+        final int startMs = range[0];
+        final int endMs = range[1];
+        Log.i(TAG, "prepare preview range=" + startMs + "~" + endMs
+                + " width=" + mWaveform.getMeasuredWidth());
+        if (endMs <= startMs) return;
+        final SoundRecord record = mSoundRecord;
+        final int gen = ++mPreviewGen;
+        final File src = new File(getCacheDir(), "wave_preview_src_" + gen + ".pcm");
+        final File dst = new File(getCacheDir(), "wave_preview_proc_" + gen + ".pcm");
+
+        new Thread(() -> {
+            try {
+                try (OutputStream out = new FileOutputStream(src)) {
+                    record.writePcmRangeTo(out, startMs, endMs);
+                }
+                short[][] beforeEnv = AudioPreviewView.buildEnvelope(src, 512);
+                runOnUiThread(() -> {
+                    if (isFinishing() || gen != mPreviewGen) {
+                        src.delete();
+                        dst.delete();
+                        return;
+                    }
+                    mPreviewStartMs = startMs;
+                    mPreviewEndMs = endMs;
+                    mPreviewSource = src;
+                    mPreviewProcessed = dst;
+                    mPreviewBeforeEnv = beforeEnv;
+                    AudioPreviewView previewView = mProcessPanel.findViewById(R.id.audio_preview);
+                    if (previewView != null) {
+                        previewView.setData(beforeEnv[0], beforeEnv[1],
+                                beforeEnv[0], beforeEnv[1]);
+                    }
+                    if (onReady != null) onReady.run();
+                });
+            } catch (Throwable t) {
+                Log.w(TAG, "prepare preview failed", t);
+                src.delete();
+                dst.delete();
+                String msg = t.getMessage() == null ? t.toString() : t.getMessage();
+                handler.sendMessage(handler.obtainMessage(MSG_UPDATE_STATUS, "预览失败：" + msg));
+            }
+        }, "audio-preview-prepare").start();
+    }
+
+    private AudioProcessor.Options buildProcessOptions(Spinner filterSpin, SeekBar cutoffBar,
+                                                       SwitchMaterial denoiseSwitch,
+                                                       SeekBar strengthBar,
+                                                       SwitchMaterial voiceSwitch,
+                                                       SeekBar voiceStrengthBar,
+                                                       SwitchMaterial repeatSwitch,
+                                                       SeekBar repeatStrengthBar,
+                                                       SwitchMaterial highFreqSwitch,
+                                                       SeekBar highFreqStrengthBar,
+                                                       SwitchMaterial gainSwitch,
+                                                       SeekBar gainBar) {
+        AudioProcessor.Options options = new AudioProcessor.Options();
+        options.denoise = denoiseSwitch.isChecked();
+        options.denoiseStrength = strengthBar.getProgress() / 100f;
+        options.enhanceVoice = voiceSwitch != null && voiceSwitch.isChecked();
+        options.voiceStrength = voiceStrengthBar != null
+                ? voiceStrengthBar.getProgress() / 100f : 0.6f;
+        options.removeRepeat = repeatSwitch.isChecked();
+        options.repeatStrength = repeatStrengthBar.getProgress() / 100f;
+        options.removeHighFreqRepeat = highFreqSwitch != null && highFreqSwitch.isChecked();
+        options.highFreqRepeatStrength = highFreqStrengthBar != null
+                ? highFreqStrengthBar.getProgress() / 100f : 0.6f;
+        options.adjustGain = gainSwitch != null && gainSwitch.isChecked();
+        options.gainFactor = gainBar != null
+                ? Math.max(0.1f, gainBar.getProgress() / 100f) : 1.0f;
+        options.filterType = FILTER_TYPES[Math.max(0, Math.min(FILTER_TYPES.length - 1,
+                filterSpin.getSelectedItemPosition()))];
+        options.cutoffHz = cutoffFromProgress(cutoffBar.getProgress(),
+                mSoundRecord.getSampleRate());
+        return options;
+    }
+
+    private void requestProcessPreview() {
+        if (mPreviewRunnable == null) return;
+        mWaveform.removeCallbacks(mPreviewRunnable);
+        mWaveform.postDelayed(mPreviewRunnable, 180);
+    }
+
+    /** 块拷贝/建包络完成后在主线程触发的预览处理 */
+    private void runPendingPreview() {
+        if (mPendingPreview != null) mPendingPreview.run();
+    }
+
+    private void stopPreviewPlayback() {
+        handler.removeCallbacks(mPreviewProgressRunnable);
+        if (mProcessPanel != null) {
+            AudioPreviewView preview = mProcessPanel.findViewById(R.id.audio_preview);
+            if (preview != null) preview.setPlayProgress(-1f);
+        }
+        if (mPreviewPlayer != null) {
+            mPreviewPlayer.setOnCompletionListener(null);
+            mPreviewPlayer.release();
+            mPreviewPlayer = null;
+        }
+        if (mPreviewPlayBtn != null) {
+            mPreviewPlayBtn.setText(R.string.audio_preview_play);
+            mPreviewPlayBtn.setEnabled(mPreviewPlayPcm != null && mPreviewPlayPcm.length > 0);
+        }
+    }
+
+    private void togglePreviewPlayback() {
+        if (mPreviewPlayer != null && mPreviewPlayer.isPlaying()) {
+            stopPreviewPlayback();
+            return;
+        }
+        if (mPreviewPlayPcm == null || mPreviewPlayPcm.length == 0) return;
+        stopPreviewPlayback();
+        mPreviewPlayer = new SamplePlayer(mPreviewPlayPcm,
+                mPreviewPlaySampleRate, mPreviewPlayChannels);
+        mPreviewPlayer.setOnCompletionListener(() -> runOnUiThread(this::stopPreviewPlayback));
+        mPreviewPlayer.start();
+        handler.removeCallbacks(mPreviewProgressRunnable);
+        handler.post(mPreviewProgressRunnable);
+        if (mPreviewPlayBtn != null) {
+            mPreviewPlayBtn.setText(R.string.audio_preview_stop);
+            mPreviewPlayBtn.setEnabled(true);
+        }
+    }
+
+    /** 在后台用当前参数处理预览片段，只更新对话框里的对比波形。 */
+    private void refreshProcessPreview(AudioPreviewView previewView, short[][] beforeEnv,
+                                       AudioProcessor.Options options,
+                                       int startMs, int endMs) {
+        stopPreviewPlayback();
+        mPreviewPlayPcm = null;
+        if (mPreviewSource == null || mPreviewProcessed == null || mSoundRecord == null) return;
+        final File src = mPreviewSource;
+        final File dst = mPreviewProcessed;
+        final int seq = ++mPreviewSeq;
+        final File taskSrc = new File(getCacheDir(), "wave_task_src_" + seq + ".pcm");
+        final File taskDst = new File(getCacheDir(), "wave_task_proc_" + seq + ".pcm");
+        final int sampleRate = mSoundRecord.getSampleRate();
+        final int channels = mSoundRecord.getChannels();
+        final int startSample = (int) ((long) startMs * sampleRate / 1000);
+        beginTask("preview", getString(R.string.audio_preview_working_name), 0,
+                () -> {
+                    mPreviewSeq++;
+                    endTask("preview");
+                });
+        mPreviewThread = new Thread(() -> {
+            try {
+                try (InputStream in = new FileInputStream(src);
+                     OutputStream out = new FileOutputStream(taskSrc)) {
+                    byte[] buf = new byte[64 * 1024];
+                    int len;
+                    while ((len = in.read(buf)) > 0) out.write(buf, 0, len);
+                }
+                try (InputStream in = new FileInputStream(taskSrc);
+                     OutputStream out = new FileOutputStream(taskDst)) {
+                    byte[] buf = new byte[64 * 1024];
+                    int len;
+                    while ((len = in.read(buf)) > 0) out.write(buf, 0, len);
+                }
+                boolean ok = AudioProcessor.process(taskDst.getAbsolutePath(),
+                        sampleRate, channels, options,                         fraction -> {
+                            if (seq != mPreviewSeq || isFinishing()) return false;
+                            updateTask("preview", (int) (fraction * 100));
+                            return true;
+                        });
+                Log.i(TAG, "preview process ok=" + ok + " seq=" + seq
+                        + " current=" + mPreviewSeq + " bytes=" + taskDst.length());
+                if (!ok || seq != mPreviewSeq || isFinishing()) return;
+                short[][] afterEnv = AudioPreviewView.buildEnvelope(taskDst, 512);
+                byte[] bytes = new byte[(int) taskDst.length()];
+                try (InputStream in = new FileInputStream(taskDst)) {
+                    int off = 0;
+                    int len;
+                    while (off < bytes.length && (len = in.read(bytes, off, bytes.length - off)) > 0) {
+                        off += len;
+                    }
+                }
+                ByteBuffer buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
+                short[] pcm = new short[bytes.length / 2];
+                buffer.asShortBuffer().get(pcm);
+                runOnUiThread(() -> {
+                    Log.i(TAG, "preview ui update seq=" + seq + " current=" + mPreviewSeq);
+                    if (seq == mPreviewSeq && !isFinishing()) {
+                        previewView.setData(beforeEnv[0], beforeEnv[1],
+                                afterEnv[0], afterEnv[1]);
+                        mWaveform.setPreviewEnvelope(afterEnv[0], afterEnv[1],
+                                startMs, endMs);
+                        mWaveform.setPreviewPcm(pcm, startSample, channels);
+                        mPreviewPlayPcm = pcm;
+                        mPreviewPlaySampleRate = sampleRate;
+                        mPreviewPlayChannels = channels;
+                        if (mPreviewPlayBtn != null) mPreviewPlayBtn.setEnabled(true);
+                        endTask("preview");
+                    }
+                });
+            } catch (Throwable t) {
+                Log.w(TAG, "process preview failed", t);
+            } finally {
+                endTask("preview");
+                if (taskSrc.exists()) taskSrc.delete();
+                if (taskDst.exists()) taskDst.delete();
+            }
+        }, "audio-preview");
+        mPreviewThread.start();
+    }
+
+    /** 100Hz ~ min(12kHz, Nyquist-100Hz)，按指数映射，低频端更好调 */
+    private static int cutoffFromProgress(int progress, int sampleRate) {
+        double maxHz = Math.max(200.0, Math.min(12000.0, sampleRate / 2.0 - 100.0));
+        double hz = 100.0 * Math.pow(maxHz / 100.0, progress / 100.0);
+        return Math.max(100, Math.min((int) Math.round(hz), (int) maxHz));
+    }
+
+    /** 后台处理样本；处理期间停掉旧播放器，结束后重建播放器与波形。 */
+    private void applyAudioProcessing(AudioProcessor.Options options) {
+        final SoundRecord record = mSoundRecord;
+        if (record == null) return;
+
+        if (mPlayer != null) {
+            mPlayer.release();
+            mPlayer = null;
+        }
+        mPlaying = false;
+        handler.removeMessages(MSG_UPDATE_WAV);
+        setPlayButtonText();
+        if (mProcessBtn != null) mProcessBtn.setEnabled(false);
+        if (mExportBtn != null) mExportBtn.setEnabled(false);
+        mProcessingKeepGoing = true;
+        beginTask("process", getString(R.string.audio_process_title), 0,
+                this::cancelAudioProcessing);
+
+        mProcessThread = new Thread(() -> {
+            boolean done = false;
+            String failure = null;
+            try {
+                done = record.processAudio(options, fraction -> {
+                    if (!mProcessingKeepGoing) return false;
+                    updateTask("process", (int) (fraction * 100));
+                    return true;
+                }, getCacheDir());
+            } catch (Throwable t) {
+                if (!mProcessingKeepGoing) {
+                    Log.i(TAG, "process audio cancelled", t);
+                } else {
+                    Log.e(TAG, "process audio failed", t);
+                    failure = getString(R.string.audio_process_failed, t.toString());
+                }
+            }
+
+            final boolean finished = done;
+            final String error = failure;
+            runOnUiThread(() -> {
+                if (isFinishing()) return;
+                rebuildAudioViews(record);
+                endTask("process");
+                String status = error != null ? error : getString(finished
+                        ? R.string.audio_process_done
+                        : R.string.audio_process_cancelled);
+                handler.sendMessage(handler.obtainMessage(MSG_UPDATE_STATUS, status));
+            });
+        }, "audio-process");
+        mProcessThread.start();
+    }
+
+    /** 取消正在进行的音频处理：native 回调下次检查标志时终止，不 interrupt 线程以免打断 NIO 通道 */
+    private void cancelAudioProcessing() {
+        if (!mProcessingKeepGoing) return;
+        mProcessingKeepGoing = false;
+        endTask("process");
+    }
+
+    private void rebuildAudioViews(SoundRecord record) {
+        mPlayer = new SamplePlayer(record);
+        mPlayer.setSpeed(mPlaySpeed);
+        applyGain(mSeekGain != null ? mSeekGain.getProgress() : 100);
+        mWaveform.setSoundFile(record);
+        mWaveform.recomputeHeights(mDensity);
+        showFileInfo(record);
+        playWaveAudio(0);
+    }
+
+    private void showExportFormatDialog() {
+        if (mSoundRecord == null || isFinishing()) return;
+        final int[] picked = {0};
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.audio_export_format_title)
+                .setSingleChoiceItems(R.array.audio_export_formats, 0,
+                        (dialog, which) -> picked[0] = which)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.audio_export_title, (dialog, which) -> {
+                    mExportWav = picked[0] == 0;
+                    Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                    intent.addCategory(Intent.CATEGORY_OPENABLE);
+                    intent.setType(mExportWav ? "audio/wav" : "application/octet-stream");
+                    intent.putExtra(Intent.EXTRA_TITLE,
+                            mExportWav ? "audio_processed.wav" : "audio_processed.pcm");
+                    exportLauncher.launch(intent);
+                })
+                .show();
+    }
+
+    /** 把当前（可能已处理的）样本导出到用户选择的文档位置。 */
+    private void exportAudioTo(Uri uri, boolean wav) {
+        final SoundRecord record = mSoundRecord;
+        if (record == null) return;
+        if (mExportBtn != null) mExportBtn.setEnabled(false);
+        if (mProcessBtn != null) mProcessBtn.setEnabled(false);
+        mExportingKeepGoing = true;
+        beginTask("export", getString(R.string.audio_export_title), 0,
+                this::cancelAudioExport);
+
+        mExportThread = new Thread(() -> {
+            try (OutputStream out = getContentResolver().openOutputStream(uri)) {
+                if (out == null) throw new java.io.IOException("无法打开目标文件");
+                SoundRecord.ProgressListener progress = fraction -> {
+                    if (!mExportingKeepGoing) return false;
+                    updateTask("export", (int) (fraction * 100));
+                    return true;
+                };
+                if (wav) {
+                    record.writeWavTo(out, progress);
+                } else {
+                    record.writePcmTo(out, progress);
+                }
+                runOnUiThread(() -> {
+                    if (isFinishing()) return;
+                    endTask("export");
+                    handler.sendMessage(handler.obtainMessage(MSG_UPDATE_STATUS,
+                            getString(R.string.audio_export_done)));
+                });
+            } catch (Throwable t) {
+                Log.e(TAG, "export audio failed", t);
+                runOnUiThread(() -> {
+                    endTask("export");
+                    handler.sendMessage(handler.obtainMessage(MSG_UPDATE_STATUS,
+                            getString(R.string.audio_export_failed, t.toString())));
+                });
+            } finally {
+                endTask("export");
+                runOnUiThread(() -> {
+                    if (isFinishing()) return;
+                    if (mExportBtn != null) mExportBtn.setEnabled(true);
+                    if (mProcessBtn != null) mProcessBtn.setEnabled(true);
+                });
+            }
+        }, "audio-export");
+        mExportThread.start();
+    }
+
+    /** 取消正在进行的导出：progress 回调下次检查标志时终止写入 */
+    private void cancelAudioExport() {
+        if (!mExportingKeepGoing) return;
+        mExportingKeepGoing = false;
+        endTask("export");
     }
 
     /**
@@ -737,82 +1505,91 @@ public class WaveActivity extends AppCompatActivity {
     }
 
     /** 从 content URI 复制音频文件到缓存目录，返回绝对路径。优先用文件名后缀，其次靠魔数 */
+    /** 从 content URI 流式复制音频文件到缓存目录，返回绝对路径。优先用文件名后缀，其次靠魔数 */
     private String copyUriToFile(Uri uri, String displayName) {
-        try {
             // 读取所有数据到内存
-            InputStream is = getContentResolver().openInputStream(uri);
+        try (InputStream is = getContentResolver().openInputStream(uri)) {
             if (is == null) return null;
-            ByteArrayOutputStream baos = new ByteArrayOutputStream();
-            byte[] buf = new byte[8192];
-            int len;
-            while ((len = is.read(buf)) > 0) {
-                baos.write(buf, 0, len);
-            }
-            is.close();
-            byte[] data = baos.toByteArray();
-            if (data.length == 0) return null;
 
+            byte[] header = new byte[8];
+            int headerLen = 0;
+            while (headerLen < header.length) {
+                int n = is.read(header, headerLen, header.length - headerLen);
+                if (n < 0 || n == 0) break;
+                headerLen += n;
+            }
+            if (headerLen == 0) return null;
             // 裸 PCM 没有魔数，只能看文件名；其余类型靠文件头识别
             String lowerName = displayName == null ? "" : displayName.toLowerCase(Locale.ROOT);
-            String ext = lowerName.contains(".pcm") ? ".pcm" : detectAudioExtension(data);
-            Log.i(TAG, "copyUriToFile name=" + displayName + " ext=" + ext
-                    + " bytes=" + data.length);
+            String ext = lowerName.contains(".pcm") ? ".pcm" : detectAudioExtension(header, headerLen);
             File tempFile = new File(getCacheDir(), "picked_audio_"
                     + System.currentTimeMillis() + ext);
+
+            long total = 0;
             try (FileOutputStream fos = new FileOutputStream(tempFile)) {
-                fos.write(data);
+                fos.write(header, 0, headerLen);
+                total += headerLen;
+                byte[] buf = new byte[64 * 1024];
+                int len;
+                while ((len = is.read(buf)) > 0) {
+                    fos.write(buf, 0, len);
+                    total += len;
+                }
             }
+            Log.i(TAG, "copyUriToFile name=" + displayName + " ext=" + ext
+                    + " bytes=" + total);
             return tempFile.getAbsolutePath();
         } catch (Exception e) {
+            Log.w(TAG, "copyUriToFile failed", e);
             return null;
         }
     }
 
     /** 根据文件头魔数检测音频类型，返回带 . 的扩展名 */
-    private static String detectAudioExtension(byte[] data) {
-        if (data.length < 4) return ".wav";
         // WAV: "RIFF"
+    private static String detectAudioExtension(byte[] data, int length) {
+        if (length < 4) return ".wav";
         if (data[0] == 'R' && data[1] == 'I' && data[2] == 'F' && data[3] == 'F') {
             return ".wav";
-        }
         // OGG: "OggS"
+        }
         if (data[0] == 'O' && data[1] == 'g' && data[2] == 'g' && data[3] == 'S') {
             return ".ogg";
-        }
         // FLAC: "fLaC"
+        }
         if (data[0] == 'f' && data[1] == 'L' && data[2] == 'a' && data[3] == 'C') {
             return ".flac";
-        }
         // WebM / Matroska: EBML 头 1A 45 DF A3
+        }
         if ((data[0] & 0xFF) == 0x1A && (data[1] & 0xFF) == 0x45
                 && (data[2] & 0xFF) == 0xDF && (data[3] & 0xFF) == 0xA3) {
             return ".webm";
         }
         // AMR: "#!AMR"
-        if (data.length >= 6 && data[0] == '#' && data[1] == '!' && data[2] == 'A'
+        if (length >= 6 && data[0] == '#' && data[1] == '!' && data[2] == 'A'
                 && data[3] == 'M' && data[4] == 'R') {
             return ".amr";
-        }
         // MP3: ID3 tag
+        }
         if (data[0] == 'I' && data[1] == 'D' && data[2] == '3') {
             return ".mp3";
         }
-        if (data[0] == (byte) 0xFF) {
             // AAC ADTS: 0xFF 0xF1（MPEG-4）/ 0xFF 0xF9（MPEG-2）
+        if (data[0] == (byte) 0xFF) {
             if (data[1] == (byte) 0xF1 || data[1] == (byte) 0xF9) {
                 return ".aac";
-            }
             // MPEG 音频帧（0xFB / 0xFA / 0xF3 / 0xF2 等，同步字高 3 位为 111）
+            }
             if ((data[1] & 0xE0) == 0xE0) {
                 return ".mp3";
             }
         }
         // MP4/M4A/3GP: "ftyp" at offset 4
-        if (data.length >= 8 && data[4] == 'f' && data[5] == 't'
+        if (length >= 8 && data[4] == 'f' && data[5] == 't'
                 && data[6] == 'y' && data[7] == 'p') {
             return ".m4a";
-        }
         // 无法识别时返回 wav 让 MediaExtractor 尝试解码
+        }
         return ".wav";
     }
 
@@ -841,8 +1618,7 @@ public class WaveActivity extends AppCompatActivity {
 
     private void updatePlaybackProgress() {
         int current = mPlayer.getCurrentPosition();
-        int frames = mWaveform.millisecsToPixels(current);
-        mWaveform.setPlayback(frames);
+        mWaveform.setPlayback(current);
         if (!mSeeking) {
             if (mSeekProgress != null) {
                 mSeekProgress.setProgress(Math.min(mPlayFullMillis, current));
@@ -858,12 +1634,11 @@ public class WaveActivity extends AppCompatActivity {
             mPlaying = false;
             setPlayButtonText();
         } else {
-            mWaveform.setPlayFinish(0);
             // 文件模式显示的是 mWaveform，mWaveView 仅用于录音预览
+            mWaveform.setPlayFinish(0);
             mWaveform.invalidate();
         }
     }
-
     // ---------- 语音识别 ----------
 
     private boolean isSpeechRecognizerAvailable() {
@@ -881,7 +1656,6 @@ public class WaveActivity extends AppCompatActivity {
             Toast.makeText(this, getString(R.string.speech_error, e.getMessage()), Toast.LENGTH_SHORT).show();
         }
     }
-
     // ---------- 录音 & 波形绘制 ----------
 
     @SuppressLint({"SetTextI18n", "MissingPermission"})
@@ -894,8 +1668,8 @@ public class WaveActivity extends AppCompatActivity {
                 ? AudioFormat.CHANNEL_IN_STEREO : AudioFormat.CHANNEL_IN_MONO;
 
         int bufSize = AudioRecord.getMinBufferSize(sampleRate, channelCfg, AUDIO_ENCODING);
-        if (bufSize <= 0) {
             // 参数组合不被设备支持时回落默认 16 kHz 单声道
+        if (bufSize <= 0) {
             sampleRate = FREQUENCY;
             channels = 1;
             channelCfg = CHANNEL_CONFIGURATION;
@@ -909,31 +1683,31 @@ public class WaveActivity extends AppCompatActivity {
                 ? AppDataPaths.getRecordDir(this).getAbsolutePath() + File.separator
                 : (customPath.endsWith("/") || customPath.endsWith(File.separator)
                 ? customPath : customPath + File.separator);
-        LocalFile.createDirectory(dataDirectory);
         // 文件格式：WAV 只留一个 wav（pcm 中转后删除）；PCM 只留裸流
-        boolean saveWav = !SAVE_FMT_PCM.equals(sp.getString(K_SAVE_FORMAT, SAVE_FMT_WAV));
         // 用户配置的文件名，不带时间戳；重名自动加 -1/-2，避免覆盖旧录音
+        LocalFile.createDirectory(dataDirectory);
+        boolean saveWav = !SAVE_FMT_PCM.equals(sp.getString(K_SAVE_FORMAT, SAVE_FMT_WAV));
         String fileName = uniqueFileName(dataDirectory,
                 safeBaseName(sp.getString(K_FILE_NAME, "")), saveWav ? ".wav" : ".pcm");
         mWaveCanvas = new WaveCanvas();
-        mWaveCanvas.setBaseLine(mWaveView);
         // bufSize 为字节数，PCM_16BIT 下需转为 short 数量
+        mWaveCanvas.setBaseLine(mWaveView);
         mWaveCanvas.startRecording(audioRecord, bufSize / 2, mWaveView, fileName, dataDirectory,
                 msg -> true, saveToFile, sampleRate, channels, saveWav);
         if (saveToFile) {
             Toast.makeText(this, getString(R.string.wave_save_toast,
                     dataDirectory + fileName + (saveWav ? ".wav" : ".pcm")),
                     Toast.LENGTH_SHORT).show();
-        }
         // 实时分贝：WaveCanvas 已经换算成标准声压级（dB SPL），直接交给分贝卡片
+        }
         mWaveCanvas.setDecibelListener((db, peak) -> runOnUiThread(() -> {
             if (mDecibelView != null) mDecibelView.setLevel(db, peak);
         }));
 
         mRecordBtn.setText(getString(R.string.recording_state));
         mWaveCanvas.resetZoom();
-        updateZoomLabels();
         // 新的一轮录音：分贝的历史和「全程峰值」都从零开始算
+        updateZoomLabels();
         if (mDecibelView != null) {
             mDecibelView.reset();
         }
@@ -942,11 +1716,16 @@ public class WaveActivity extends AppCompatActivity {
     /** 把幅度/时基倍率写到缩放条上 */
     @SuppressLint("SetTextI18n")
     private void updateZoomLabels() {
-        if (mWaveCanvas == null) return;
-        mZoomLabel.setText(String.format("%.1f×", mWaveCanvas.getZoomY()));
-        mTimeLabel.setText(String.format("%.1f×", mWaveCanvas.getZoomX()));
+        boolean recording = mWaveCanvas != null && mWaveCanvas.mIsRecording();
+        float amp = recording && mWaveCanvas != null
+                ? mWaveCanvas.getZoomY()
+                : mWaveform.getDisplayZoom();
+        float time = recording && mWaveCanvas != null
+                ? mWaveCanvas.getZoomX()
+                : mWaveform.getZoomFactor();
+        if (mZoomLabel != null) mZoomLabel.setText(String.format(Locale.US, "%.1f×", amp));
+        if (mTimeLabel != null) mTimeLabel.setText(String.format(Locale.US, "%.1f×", time));
     }
-
     // ---------- ActivityResult ----------
 
     /** 目录选择器：授权持久化后把 tree URI 换算成物理路径供保存使用 */
@@ -1011,7 +1790,7 @@ public class WaveActivity extends AppCompatActivity {
                     mWaveView.setVisibility(View.VISIBLE);
                     mWaveform.setVisibility(View.INVISIBLE);
                     mStatView.setVisibility(View.VISIBLE);
-                    mZoomBar.setVisibility(View.GONE);
+                    mZoomBar.setVisibility(View.VISIBLE);
                     handler.sendMessage(handler.obtainMessage(MSG_UPDATE_STATUS, ""));
                     loadWaveFile(path);
                 } else {
@@ -1026,8 +1805,8 @@ public class WaveActivity extends AppCompatActivity {
                 if (result.getResultCode() != RESULT_OK || data == null) return;
                 ArrayList<String> recognized = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
                 if (recognized != null && !recognized.isEmpty()) {
-                    mTvResult.setText(recognized.get(0));
                     // 有结果才占位：空着的时候把下面那块让给分贝图
+                    mTvResult.setText(recognized.get(0));
                     if (mResultCard != null) mResultCard.setVisibility(View.VISIBLE);
                 }
             });
@@ -1046,6 +1825,104 @@ public class WaveActivity extends AppCompatActivity {
     }
 
     // ---------- 生命周期 ----------
+    /** 横屏全屏：隐藏底部语音区和文件卡片，把可用高度尽量留给波形 */
+    private void setFullscreenMode(boolean on) {
+        mFullscreen = on;
+        setRequestedOrientation(on
+                ? ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                : ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+        applySystemBars(on);
+        applyFullscreenVisibility();
+        if (mZoomBar != null) mZoomBar.setVisibility(View.VISIBLE);
+        applyZoomBarLayout(on);
+        applyWaveSurfaceSize();
+        if (mFullscreenBtn != null) {
+            mFullscreenBtn.setText(on ? R.string.wave_exit_fullscreen : R.string.wave_fullscreen);
+        }
+        mWaveView.post(this::refreshWaveMetrics);
+    }
+
+    /** 普通模式固定高度保证波形可见；全屏模式让波形撑满到控制条。 */
+    private void applyWaveSurfaceSize() {
+        if (mWaveView == null) return;
+        ConstraintLayout.LayoutParams lp =
+                (ConstraintLayout.LayoutParams) mWaveView.getLayoutParams();
+        if (lp == null) return;
+        if (mFullscreen) {
+            lp.height = 0;
+            lp.bottomToTop = R.id.wave_zoom_bar;
+        } else {
+            lp.height = (int) (300 * getResources().getDisplayMetrics().density);
+            lp.bottomToTop = ConstraintLayout.LayoutParams.UNSET;
+        }
+        mWaveView.setLayoutParams(lp);
+    }
+
+    /** 全屏时把控制条锚到屏幕底部，波形才能从上沿一直撑到控制条。 */
+    private void applyZoomBarLayout(boolean fullscreen) {
+        if (mZoomBar == null) return;
+        ConstraintLayout.LayoutParams lp =
+                (ConstraintLayout.LayoutParams) mZoomBar.getLayoutParams();
+        if (lp == null) return;
+        if (fullscreen) {
+            lp.topToBottom = ConstraintLayout.LayoutParams.UNSET;
+            lp.bottomToBottom = ConstraintLayout.LayoutParams.PARENT_ID;
+            lp.bottomMargin = (int) (8 * getResources().getDisplayMetrics().density);
+        } else {
+            lp.topToBottom = R.id.wave_surface;
+            lp.bottomToBottom = ConstraintLayout.LayoutParams.UNSET;
+            lp.bottomMargin = 0;
+        }
+        mZoomBar.setLayoutParams(lp);
+    }
+
+    private void applySystemBars(boolean hide) {
+        View decor = getWindow().getDecorView();
+        if (hide) {
+            decor.setSystemUiVisibility(
+                    View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                            | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                            | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                            | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                            | View.SYSTEM_UI_FLAG_FULLSCREEN
+                            | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+        } else {
+            decor.setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
+        }
+    }
+
+    private void applyFullscreenVisibility() {
+        int visibility = mFullscreen ? View.GONE : View.VISIBLE;
+        View voiceArea = findViewById(R.id.voice_area);
+        View saveBox = findViewById(R.id.wave_save_box);
+        if (voiceArea != null) voiceArea.setVisibility(visibility);
+        if (saveBox != null) saveBox.setVisibility(visibility);
+        if (mStatView != null) mStatView.setVisibility(visibility);
+        if (mToolbar != null) mToolbar.setVisibility(visibility);
+        if (mFullscreen && mProcessCard != null) mProcessCard.setVisibility(View.GONE);
+
+        boolean recording = mWaveCanvas != null && mWaveCanvas.mIsRecording();
+        if (mDecibelView != null) {
+            mDecibelView.setVisibility(!mFullscreen && recording ? View.VISIBLE : View.GONE);
+        }
+        if (mFileInfoCard != null) {
+            mFileInfoCard.setVisibility(!mFullscreen && !recording && mSoundRecord != null
+                    ? View.VISIBLE : View.GONE);
+        }
+    }
+
+    private void refreshWaveMetrics() {
+        mWaveform.recomputeHeights(mDensity);
+        if (mWaveCanvas != null) mWaveCanvas.setBaseLine(mWaveView);
+    }
+
+    @Override
+    public void onConfigurationChanged(@NonNull Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        applySystemBars(mFullscreen);
+        mWaveView.post(this::refreshWaveMetrics);
+    }
+
 
     @Override
     protected void onStop() {
@@ -1059,6 +1936,7 @@ public class WaveActivity extends AppCompatActivity {
     protected void onDestroy() {
         super.onDestroy();
         handler.removeCallbacksAndMessages(null);
+        stopPreviewPlayback();
 
         if (mWaveCanvas != null) {
             mWaveCanvas.setDecibelListener(null);
@@ -1067,11 +1945,14 @@ public class WaveActivity extends AppCompatActivity {
             }
             mWaveCanvas = null;
         }
-
         // 中断文件加载线程
         mLoadingKeepGoing = false;
+        mProcessingKeepGoing = false;
         if (mLoadSoundFileThread != null && mLoadSoundFileThread.isAlive()) {
             mLoadSoundFileThread.interrupt();
+        }
+        if (mProcessThread != null && mProcessThread.isAlive()) {
+            mProcessThread.interrupt();
         }
 
         if (mPlayer != null) {

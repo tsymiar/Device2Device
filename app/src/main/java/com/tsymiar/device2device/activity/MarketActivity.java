@@ -1,30 +1,45 @@
 package com.tsymiar.device2device.activity;
 
+import android.Manifest;
+import android.content.ContentValues;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.graphics.Bitmap;
 import android.graphics.Paint;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
+import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.MediaStore;
 import android.text.TextUtils;
 import android.view.Gravity;
+import android.view.Menu;
+import android.view.MenuItem;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.widget.AppCompatSpinner;
+import androidx.core.app.ActivityCompat;
+import androidx.core.content.ContextCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
@@ -40,10 +55,14 @@ import com.tsymiar.device2device.widget.MarketChartWidgetProvider;
 import com.tsymiar.device2device.widget.MarketHeatWidgetProvider;
 import com.tsymiar.device2device.widget.MarketWidgetProvider;
 
+import java.io.OutputStream;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -58,6 +77,8 @@ import java.util.Map;
  *  - 自动更新 ≈ --live + --refresh；刷新间隔可选（跟随时段 / 15 秒 / 1 分钟 / 2 分钟，默认跟随）
  *  - 蜡烛图绘制、MA/成交量/MACD/RSI/KDJ 均在 KLineView 中完成；单击主图弹出详情小窗口
  *  - 数据源/周期/标的/自动更新/多空标记开关均写入 SharedPreferences，退出再进自动恢复上次选择
+ *  - 数据源/周期/标的/自动更新/多空标记选择均写入 SharedPreferences，退出再进自动恢复上次选择；
+ *    多空标记可按类型单选或多选
  */
 public class MarketActivity extends AppCompatActivity {
 
@@ -70,6 +91,7 @@ public class MarketActivity extends AppCompatActivity {
     private static final long[] REFRESH_MILLIS = {0L, 15000L, 60000L, 120000L};
     /** 一轮取数超过这个时长还没回来，就当这次回调丢了：解锁下一次加载，免得永远停在"加载中…" */
     private static final long LOAD_STALE_MS = 60000L;
+    private static final int REQ_SAVE_CHART = 3201;
 
     /** 上次选择的持久化（退出 Activity 再回来自动恢复） */
     private static final String PREF = "market_prefs";
@@ -77,7 +99,10 @@ public class MarketActivity extends AppCompatActivity {
     private static final String K_INTERVAL = "interval";
     private static final String K_SYMBOL = "symbol";
     private static final String K_AUTO = "auto_refresh";
-    private static final String K_NINE = "show_nine";
+    private static final String K_NINE = "show_nine";   // 旧版总开关，仅用于迁移
+    private static final String K_MARKS = "enabled_marks";
+    /** 新格式标志位：区分旧版只有 16 位标记开关的配置 */
+    private static final int MARKS_TAG = 1 << 31;
     private static final String K_REFRESH = "refresh_interval";
     /**
      * 代码 → 名称的小本本（多行 CATALOG 形式）。
@@ -86,9 +111,9 @@ public class MarketActivity extends AppCompatActivity {
      */
     private static final String K_NAMES = "names";
     private static final int NAMES_MAX = 200;
-
     // 配色：日间 / 夜间两套，由 MarketPalette 从 color 资源（values / values-night）取，
     // 随系统深浅模式自动切换；下面这些字段在 applyPalette() 里赋值
+
     private MarketPalette mPalette;
     private int C_BG;                    // 页面 / 图表底色
     private int C_FIELD;                 // 输入框 / 下拉底色
@@ -117,7 +142,8 @@ public class MarketActivity extends AppCompatActivity {
     private TextView mHint;
     private TextView mNineBtn;
     /** 九转 + 反弹信号是否显示（一个开关管两类信号） */
-    private boolean mShowNine = true;
+    /** 启用的多空标记位掩码：每一位对应一种标记，支持单选/多选 */
+    private int mEnabledMarks = KLineView.allMarks();
     private String mRefresh = "auto";
     /** 拦住 Spinner.setAdapter 补发的选中事件（同周期下拉） */
     private boolean mRefreshRebuilding = false;
@@ -142,6 +168,8 @@ public class MarketActivity extends AppCompatActivity {
     private String[] mIntervals = QuoteSource.intervals(QuoteSource.AUTO);
     private boolean mAutoRefresh = false;
     private boolean mLoading = false;
+    /** 存储权限弹窗回来后是否继续保存图片 */
+    private boolean mPendingSaveChart = false;
     private long mLoadStartAt = 0L;     // 本轮取数发起时刻，配合 LOAD_STALE_MS 兜底
     /**
      * 一轮取数的序号，每次发起都递增。
@@ -179,12 +207,12 @@ public class MarketActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         setTitle(R.string.market_quote);
 
-        applyPalette();      // 配色先按当前深浅模式定下来，再搭界面
         // 从小部件某一行跳进来时带着标的，下面 restorePrefs 会把它读成当前标的
+        applyPalette();      // 配色先按当前深浅模式定下来，再搭界面
         boolean fromWidget = MarketWidgetProvider.applyLaunchSymbol(this, getIntent());
         restorePrefs();      // 先恢复上次选择，再按它初始化下拉
-        if (fromWidget) {
             // 名称也一并带过来了：它是这块色块/这一行列表上已经显示过的名字，直接落进标题
+        if (fromWidget) {
             applyName(mSymbol, getIntent().getStringExtra(MarketWidgetProvider.EXTRA_NAME));
         }
         getWindow().setBackgroundDrawable(new ColorDrawable(C_BG));
@@ -203,20 +231,19 @@ public class MarketActivity extends AppCompatActivity {
         root.addView(buildBottom());
         applyFoldState();       // 横屏默认折叠选择区，给图表腾高度
         if (getResources().getConfiguration().orientation
-                == Configuration.ORIENTATION_LANDSCAPE) {
             // 横屏收掉标题栏，图表再多一行高度
+                == Configuration.ORIENTATION_LANDSCAPE) {
             if (getSupportActionBar() != null) getSupportActionBar().hide();
         }
-
         // 屏幕常亮：自动更新时不希望熄屏中断行情查看
-        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         // 数据源下拉选中上次选中的那一档（false 表示不要触发 onItemSelected 里的重复加载）
+        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         int sourceIndex = Arrays.asList(QuoteSource.CATEGORIES).indexOf(mSource);
         mSourceSpinner.setSelection(Math.max(0, sourceIndex), false);
 
         setContentView(root);
-        applyImmersive();       // 横屏全屏，竖屏常规
         // 点标题栏收起 K 线详情浮窗
+        applyImmersive();       // 横屏全屏，竖屏常规
         View titleBar = findViewById(androidx.appcompat.R.id.action_bar_container);
         if (titleBar != null) {
             titleBar.setClickable(true);
@@ -229,6 +256,94 @@ public class MarketActivity extends AppCompatActivity {
     }
 
     @Override
+    public boolean onCreateOptionsMenu(Menu menu) {
+        getMenuInflater().inflate(R.menu.market, menu);
+        return true;
+    }
+
+    @Override
+    public boolean onOptionsItemSelected(MenuItem item) {
+        if (item.getItemId() == R.id.action_save_chart) {
+            saveChart();
+            return true;
+        }
+        return super.onOptionsItemSelected(item);
+    }
+
+    private void saveChart() {
+        if (mChart == null) return;
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
+                && ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                != PackageManager.PERMISSION_GRANTED) {
+            mPendingSaveChart = true;
+            ActivityCompat.requestPermissions(this,
+                    new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE}, REQ_SAVE_CHART);
+            return;
+        }
+        doSaveChart();
+    }
+
+    private void doSaveChart() {
+        Bitmap bitmap = mChart.exportBitmap();
+        if (bitmap == null) {
+            Toast.makeText(this, R.string.market_save_failed, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String stamp = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(new Date());
+        String code = TextUtils.isEmpty(mSymbol) ? "quote" : mSymbol.replaceAll("[^0-9A-Za-z]", "_");
+        String title = code + "_" + mInterval + "_" + stamp;
+        boolean ok;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ok = saveViaMediaStore(bitmap, title + ".png");
+        } else {
+            String uri = MediaStore.Images.Media.insertImage(
+                    getContentResolver(), bitmap, title, "Device2Device");
+            ok = uri != null;
+        }
+        bitmap.recycle();
+        Toast.makeText(this, ok ? R.string.market_save_success : R.string.market_save_failed,
+                Toast.LENGTH_SHORT).show();
+    }
+
+    /** Android 10+ 走 MediaStore，不需要存储权限，图片落到 Pictures/Device2Device */
+    private boolean saveViaMediaStore(Bitmap bitmap, String fileName) {
+        ContentValues values = new ContentValues();
+        values.put(MediaStore.Images.Media.DISPLAY_NAME, fileName);
+        values.put(MediaStore.Images.Media.MIME_TYPE, "image/png");
+        values.put(MediaStore.Images.Media.RELATIVE_PATH,
+                Environment.DIRECTORY_PICTURES + "/Device2Device");
+        values.put(MediaStore.Images.Media.IS_PENDING, 1);
+        Uri uri = null;
+        try {
+            uri = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
+            if (uri == null) return false;
+            try (OutputStream out = getContentResolver().openOutputStream(uri)) {
+                if (out == null) return false;
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, out);
+            }
+            values.clear();
+            values.put(MediaStore.Images.Media.IS_PENDING, 0);
+            getContentResolver().update(uri, values, null, null);
+            return true;
+        } catch (Exception e) {
+            if (uri != null) getContentResolver().delete(uri, null, null);
+            return false;
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode != REQ_SAVE_CHART) return;
+        mPendingSaveChart = false;
+        if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+            doSaveChart();
+        } else {
+            Toast.makeText(this, R.string.market_save_failed, Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
         startAutoRefresh();     // 开关是从 preferences 恢复的，回到前台接着按它走
@@ -237,8 +352,8 @@ public class MarketActivity extends AppCompatActivity {
     @Override
     protected void onPause() {
         super.onPause();
-        savePrefs();
         // 页面不可见就停止轮询：后台刷新拿到的结果只会打到看不见的界面上，白白耗流量和电
+        savePrefs();
         stopAutoRefresh();
     }
 
@@ -278,8 +393,8 @@ public class MarketActivity extends AppCompatActivity {
         }
         if (launchName != null && !launchName.isEmpty()) {
             applyName(mSymbol, launchName);
-        } else {
             // 这次没带名称：留在标题上的还是上一只票的名字，先摘掉
+        } else {
             mName = "";
             mNameCode = "";
             if (mChart != null) mChart.setName("");
@@ -291,28 +406,35 @@ public class MarketActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
-        savePrefs();
         // 序号一跳，所有在途回调都因轮次过期被丢弃，不会再打到半销毁的 Activity 上
+        savePrefs();
         mLoadSeq++;
         dismissPickDialog();
         mAutoRefresh = false;
         mHandler.removeCallbacks(mRefreshRunnable);
     }
-
     // ===== 记忆上次选择 =====
     private void restorePrefs() {
-        SharedPreferences prefs = getSharedPreferences(PREF, MODE_PRIVATE);
         // 历史版本存的是单源 id（tencent/gold/crude...），先归并到合并类目；
         // 仍不在入口列表里的（如已下线的 okx）回落 auto
+        SharedPreferences prefs = getSharedPreferences(PREF, MODE_PRIVATE);
         mSource = QuoteSource.toCategory(prefs.getString(K_SOURCE, QuoteSource.AUTO));
         if (!Arrays.asList(QuoteSource.CATEGORIES).contains(mSource)) mSource = QuoteSource.AUTO;
         mInterval = prefs.getString(K_INTERVAL, "1d");
         mSymbol = prefs.getString(K_SYMBOL, QuoteSource.defaultSymbol(mSource));
         mAutoRefresh = prefs.getBoolean(K_AUTO, false);
-        mShowNine = prefs.getBoolean(K_NINE, true);
+        int savedMarks = prefs.getInt(K_MARKS, -1);
+        if (savedMarks != -1 && (savedMarks & MARKS_TAG) != 0) {
+            mEnabledMarks = savedMarks & KLineView.allMarks();
+        } else if (savedMarks != -1) {
+            mEnabledMarks = (savedMarks & KLineView.allMarks()) | KLineView.overlayMask();
+        } else {
+            boolean oldOn = prefs.getBoolean(K_NINE, true);
+            mEnabledMarks = oldOn ? KLineView.allMarks() : KLineView.overlayMask();
+        }
         mRefresh = prefs.getString(K_REFRESH, "auto");
-        if (!Arrays.asList(REFRESH_CODES).contains(mRefresh)) mRefresh = "auto";
         // 名字本本里有这只票就先把名字顶上，不必等网络反查
+        if (!Arrays.asList(REFRESH_CODES).contains(mRefresh)) mRefresh = "auto";
         mNameCode = digitsOf(mSymbol);
         String known = nameOf(prefs, mSymbol);
         mName = known == null ? "" : known;
@@ -325,7 +447,7 @@ public class MarketActivity extends AppCompatActivity {
                 .putString(K_INTERVAL, mInterval)
                 .putString(K_SYMBOL, symbolText())
                 .putBoolean(K_AUTO, mAutoRefresh)
-                .putBoolean(K_NINE, mShowNine)
+                .putInt(K_MARKS, mEnabledMarks | MARKS_TAG)
                 .putString(K_REFRESH, mRefresh)
                 .apply();
     }
@@ -351,7 +473,6 @@ public class MarketActivity extends AppCompatActivity {
         C_TEXT_HINT = mPalette.textHint;
         C_EDIT_HINT = mPalette.textHint;
     }
-
     // ===== 界面构建 =====
     /** 1 分钟这种超短周期改画折线（分时）：同屏几百根蜡烛过密，折线更易读趋势 */
     private boolean isMinuteInterval() {
@@ -374,10 +495,10 @@ public class MarketActivity extends AppCompatActivity {
             public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
                 String source = QuoteSource.CATEGORIES[position];
                 if (source.equals(mSource)) return;
-                mSource = source;
                 // 换数据源=换一套指标口径（有无成交量都可能变），副图选择回到该源默认
-                mChart.resetPanelChoice();
                 // 商品源：默认标的直接进编辑框（可看可改）；其它源清空，只留该源代码写法的提示
+                mSource = source;
+                mChart.resetPanelChoice();
                 String defaultSym = QuoteSource.isCommodity(mSource)
                         ? QuoteSource.defaultSymbol(mSource) : "";
                 mSymbolEdit.setText(defaultSym);
@@ -399,14 +520,14 @@ public class MarketActivity extends AppCompatActivity {
         mIntervalSpinner = spinner(QuoteSource.SOURCES.length);
         mIntervalSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override
-            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
                 // 重建下拉时 Spinner 补发的选中事件不算用户操作，直接忽略；
                 // 收到期望下标说明重建已落地，立刻放行，避免把用户真正的操作一起吞掉
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
                 if (mIntervalRebuilding) {
                     if (position == mExpectedIntervalIndex) mIntervalRebuilding = false;
                     return;
-                }
                 // 下拉里是「季K/年K」这类中文名，周期值要按下标从 mIntervals 回取
+                }
                 if (mIntervals == null || position < 0 || position >= mIntervals.length) return;
                 String interval = mIntervals[position];
                 if (interval.equals(mInterval)) return;
@@ -488,7 +609,6 @@ public class MarketActivity extends AppCompatActivity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, dp(38));
         btnLp.setMargins(dp(6), 0, 0, 0);
         row.addView(primaryButton("查询", v -> load()), btnLp);
-
         // 九转与反弹共用一个开关：两者都是「在K线上标信号」，一起开一起关比各占一个按钮清爽
         mNineBtn = new TextView(this);
         mNineBtn.setGravity(Gravity.CENTER);
@@ -496,15 +616,9 @@ public class MarketActivity extends AppCompatActivity {
         mNineBtn.setPadding(dp(10), 0, dp(10), 0);
         mNineBtn.setClickable(true);
         mNineBtn.setFocusable(true);
-        mNineBtn.setOnClickListener(v -> {
-            mShowNine = !mShowNine;
-            mChart.setShowSignals(mShowNine);
-            updateNineBtn();
-            savePrefs();
-        });
+        mNineBtn.setOnClickListener(v -> showMarksDialog());
         row.addView(mNineBtn, btnLp);
-        updateNineBtn();
-
+        updateMarksBtn();
         // 自动刷新放最右：它是这一行里最「全局」的一个开关，跟查询、九转这些当次操作分开
         row.addView(refreshButton(), btnLp);
         return row;
@@ -514,7 +628,7 @@ public class MarketActivity extends AppCompatActivity {
         mChart = new KLineView(this);
         mChart.setPalette(mPalette);      // K线坐标/均线/涨跌一整套跟着日间或夜间走
         mChart.setLineMode(isMinuteInterval());
-        mChart.setShowSignals(mShowNine);
+        mChart.setEnabledMarks(mEnabledMarks);
         root.addView(mChart, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
     }
@@ -525,8 +639,8 @@ public class MarketActivity extends AppCompatActivity {
         box.setClickable(true);
         box.setOnClickListener(v -> {
             if (mChart != null) mChart.clearSelection();
-        });
         // 固定高度占位防图表抖动：竖屏各两行，横屏各一行
+        });
         boolean landscape = getResources().getConfiguration().orientation
                 == Configuration.ORIENTATION_LANDSCAPE;
         int lines = landscape ? 1 : 2;
@@ -534,8 +648,8 @@ public class MarketActivity extends AppCompatActivity {
         mStatus.setTextColor(C_TEXT_DIM);
         mStatus.setTextSize(11);
         mStatus.setText(R.string.market_loading);
-        mStatus.setIncludeFontPadding(false);
         // 行高按真实字高算（跟随系统字号），否则放大字体后固定 16dp 装不下，两行会挤在一起
+        mStatus.setIncludeFontPadding(false);
         Paint.FontMetrics fm = mStatus.getPaint().getFontMetrics();
         int rowHeight = ((int) Math.ceil(fm.descent - fm.ascent) + dp(2)) * lines;
         mStatus.setHeight(rowHeight);
@@ -551,7 +665,28 @@ public class MarketActivity extends AppCompatActivity {
         mHint.setGravity(Gravity.CENTER_VERTICAL);
         mHint.setMaxLines(lines);
         mHint.setEllipsize(TextUtils.TruncateAt.END);
-        box.addView(mStatus);
+
+        LinearLayout statusRow = new LinearLayout(this);
+        statusRow.setOrientation(LinearLayout.HORIZONTAL);
+        statusRow.setGravity(Gravity.CENTER_VERTICAL);
+        statusRow.addView(mStatus, new LinearLayout.LayoutParams(0, rowHeight, 1f));
+        if (landscape) {
+            TextView save = new TextView(this);
+            save.setText(R.string.market_save_image);
+            save.setTextColor(C_TEXT);
+            save.setTextSize(11);
+            save.setGravity(Gravity.CENTER);
+            save.setPadding(dp(8), 0, dp(8), 0);
+            save.setBackground(buttonBg(C_BTN, C_BTN_STROKE, C_BTN_PRESSED, C_BTN_PRESSED_STROKE));
+            save.setClickable(true);
+            save.setFocusable(true);
+            save.setOnClickListener(v -> saveChart());
+            LinearLayout.LayoutParams saveLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, rowHeight);
+            saveLp.setMargins(dp(6), 0, 0, 0);
+            statusRow.addView(save, saveLp);
+        }
+        box.addView(statusRow);
         box.addView(mHint);
         return box;
     }
@@ -659,13 +794,117 @@ public class MarketActivity extends AppCompatActivity {
                 : buttonBg(C_BTN, C_BTN_STROKE, C_BTN_PRESSED, C_BTN_PRESSED_STROKE));
     }
 
-    private void updateNineBtn() {
+    private void updateMarksBtn() {
         if (mNineBtn == null) return;
-        mNineBtn.setText(mShowNine ? "多空标记 开" : "多空标记 关");
-        mNineBtn.setTextColor(mShowNine ? C_ON_TEXT : C_TEXT);
-        mNineBtn.setBackground(mShowNine
+        int count = Integer.bitCount(mEnabledMarks & KLineView.allMarks());
+        mNineBtn.setText(getString(R.string.market_marks_button, count, KLineView.signalCount()));
+        boolean on = count > 0;
+        mNineBtn.setTextColor(on ? C_ON_TEXT : C_TEXT);
+        mNineBtn.setBackground(on
                 ? buttonBg(C_ON, 0, C_ON_PRESSED, 0)
                 : buttonBg(C_BTN, C_BTN_STROKE, C_BTN_PRESSED, C_BTN_PRESSED_STROKE));
+    }
+
+    /** 多选对话框：勾选一类就是单选，勾多类就是多选；全选 / 清空只改勾选，确定后才应用 */
+    private void showMarksDialog() {
+        String[] labels = KLineView.signalLabels();
+        int[] markTextColors = new int[labels.length];
+        for (int i = 0; i < labels.length; i++) {
+            if (i < KLineView.markCount()) {
+                markTextColors[i] = KLineView.signalColor(i, mPalette.up, mPalette.down);
+            } else {
+                markTextColors[i] = i % 2 == 0 ? mPalette.bollUpper : mPalette.bollLower;
+            }
+        }
+        CheckBox[] boxes = new CheckBox[labels.length];
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.setPadding(dp(16), dp(8), dp(16), dp(8));
+        for (int i = 0; i < labels.length; i += 2) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            for (int j = i; j < Math.min(i + 2, labels.length); j++) {
+                CheckBox box = new CheckBox(this);
+                box.setText(labels[j]);
+                box.setTextSize(13);
+                box.setTextColor(markTextColors[j]);
+                box.setPadding(0, dp(3), 0, dp(3));
+                box.setMinHeight(dp(34));
+                box.setChecked((mEnabledMarks & (1 << j)) != 0);
+                row.addView(box, new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                boxes[j] = box;
+            }
+            list.addView(row, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(list);
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.setPadding(dp(12), dp(10), dp(12), dp(12));   // 下巴留白
+        LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(0, dp(32), 1f);
+        btnLp.setMargins(dp(4), 0, dp(4), 0);
+        final AlertDialog[] ref = new AlertDialog[1];
+        actions.addView(dialogButton(getString(R.string.market_marks_all), false,
+                v -> setAllChecked(boxes, true)), btnLp);
+        actions.addView(dialogButton(getString(R.string.action_clear), false,
+                v -> setAllChecked(boxes, false)), btnLp);
+        actions.addView(dialogButton(getString(R.string.action_cancel), false,
+                v -> ref[0].dismiss()), btnLp);
+        actions.addView(dialogButton(getString(android.R.string.ok), true, v -> {
+            int mask = 0;
+            for (int i = 0; i < boxes.length; i++) {
+                if (boxes[i].isChecked()) mask |= 1 << i;
+            }
+            applyMarks(mask);
+            ref[0].dismiss();
+        }), btnLp);
+
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        int height = Math.min(dp(480), getResources().getDisplayMetrics().heightPixels - dp(140));
+        content.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, height));
+        content.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        content.addView(actions, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        ref[0] = new AlertDialog.Builder(this)
+                .setTitle(R.string.market_marks_title)
+                .setView(content)
+                .create();
+        ref[0].show();
+    }
+
+    private void setAllChecked(CheckBox[] boxes, boolean checked) {
+        for (CheckBox box : boxes) box.setChecked(checked);
+    }
+
+    private TextView dialogButton(String text, boolean primary, View.OnClickListener listener) {
+        TextView button = new TextView(this);
+        button.setText(text);
+        button.setGravity(Gravity.CENTER);
+        button.setTextSize(11);
+        button.setTextColor(primary ? C_ON_PRIMARY : C_TEXT);
+        button.setPadding(dp(2), 0, dp(2), 0);
+        button.setBackground(primary
+                ? buttonBg(C_PRIMARY, 0, C_PRIMARY_PRESSED, 0)
+                : buttonBg(C_BTN, C_BTN_STROKE, C_BTN_PRESSED, C_BTN_PRESSED_STROKE));
+        button.setClickable(true);
+        button.setFocusable(true);
+        button.setOnClickListener(listener);
+        return button;
+    }
+
+    private void applyMarks(int mask) {
+        mEnabledMarks = mask & KLineView.allMarks();
+        if (mChart != null) mChart.setEnabledMarks(mEnabledMarks);
+        updateMarksBtn();
+        savePrefs();
     }
 
     /** 周期列表随数据源重建，不支持的周期回落日线 */
@@ -681,8 +920,8 @@ public class MarketActivity extends AppCompatActivity {
         for (int i = 0; i < intervals.length; i++) {
             if (intervals[i].equals(mInterval)) index = i;
         }
-        if (!mInterval.equals(intervals[index])) {
             // 当前周期不被该数据源支持：回落到日线，都不支持就用第一项
+        if (!mInterval.equals(intervals[index])) {
             index = -1;
             for (int i = 0; i < intervals.length; i++) {
                 if ("1d".equals(intervals[i])) index = i;
@@ -691,14 +930,13 @@ public class MarketActivity extends AppCompatActivity {
             mInterval = intervals[index];
         }
         mExpectedIntervalIndex = index;
-        mIntervalSpinner.setSelection(index, false);
         // 兜底：万一补发的选中事件迟迟不来（或顺序和预期不同），两帧后也必须放行
+        mIntervalSpinner.setSelection(index, false);
         mIntervalSpinner.postDelayed(() -> mIntervalRebuilding = false, 200);
         if (mChart != null) mChart.setInterval(mInterval);
         if (mSymbolEdit != null) mSymbolEdit.setHint(QuoteSource.symbolHint(mSource));
         if (reload) load();
     }
-
     // ===== 取数 =====
     /** 周期显示文本：1d 之类原始值看不出是什么线，日K/周K 更直观，两者都给出来便于核对 */
     private String intervalText() {
@@ -730,8 +968,8 @@ public class MarketActivity extends AppCompatActivity {
     }
 
     /** 查询：输入是名称/拼音时先搜索出代码，再按代码取K线 */
-    private void load() {
         // 上一次超过一分钟还没回调，多半是接口挂住或回调丢了；解锁，否则从此再也不刷新了
+    private void load() {
         if (mLoading && System.currentTimeMillis() - mLoadStartAt > LOAD_STALE_MS) mLoading = false;
         if (mLoading) return;
         mLoading = true;
@@ -802,8 +1040,8 @@ public class MarketActivity extends AppCompatActivity {
     private void applySymbol(Symbol symbol) {
         mSymbolEdit.setText(symbol.code);
         mSymbolEdit.setSelection(symbol.code.length());
-        applyName(symbol.code, symbol.name);
         // 搜到的是股票而当前数据源是商品/加密分类时，自动切回 A股类目，避免查不到
+        applyName(symbol.code, symbol.name);
         if (!QuoteSource.accepts(mSource, symbol.code)) {
             mSource = QuoteSource.ASTOCK;
             int index = Arrays.asList(QuoteSource.CATEGORIES).indexOf(mSource);
@@ -881,16 +1119,16 @@ public class MarketActivity extends AppCompatActivity {
         }
         mChart.setPrevClose(isMinuteInterval() ? prevClose : 0f);
         mChart.setLineMode(isMinuteInterval());
-        mChart.setInterval(mInterval);
         // 标题第二行只留代码与周期：数据源是取数用哪条线路，不是看盘要看的信息
+        mChart.setInterval(mInterval);
         mChart.setData(code + "  ·  " + intervalText(), bars);
         resolveName(code);
         setStatus(source + "  symbol=" + code + "  interval=" + intervalText()
                 + "  " + (isMinuteInterval() ? "点数" : "bars") + "=" + bars.size()
                 + "  " + span(bars));
         loadSnapshot(code);
-        savePrefs();
         // 顺带刷新桌面上的行情小部件（未单独配置的实例跟随这里的标的）
+        savePrefs();
         MarketWidgetProvider.pushUpdate(MarketActivity.this);
         MarketChartWidgetProvider.pushUpdate(MarketActivity.this);
         MarketHeatWidgetProvider.pushUpdate(MarketActivity.this);
@@ -908,8 +1146,8 @@ public class MarketActivity extends AppCompatActivity {
             if (!isCurrent(seq) || snapshot == null) return;
             if (!alive()) return;
             mChart.setSnapshot(snapshot);
-            if (snapshot.totalCap > 0 && mStatus != null) {
                 // 按基准文案重拼，不再往状态行上追加：自动更新每 15 秒来一次，追加会越加越长
+            if (snapshot.totalCap > 0 && mStatus != null) {
                 mStatus.setText(mStatusBase + "  市值 " + Snapshot.cap(snapshot.totalCap));
             }
         });
@@ -925,8 +1163,8 @@ public class MarketActivity extends AppCompatActivity {
     private void resolveName(String code) {
         if (mChart == null) return;
         final int seq = mLoadSeq;
-        String digits = digitsOf(code);
         // 名字就是这个代码的，直接用；不必再去问一轮接口
+        String digits = digitsOf(code);
         if (!digits.isEmpty() && mName != null && !mName.isEmpty() && digits.equals(mNameCode)) {
             mChart.setName(mName);
             return;
@@ -940,8 +1178,8 @@ public class MarketActivity extends AppCompatActivity {
         if (cached != null && !cached.isEmpty()) {
             applyName(code, cached);
             return;
-        }
         // 走到这里说明确实不知道它叫什么；若标题上还留着上一只票的名字，先摘掉别串台
+        }
         if (mName != null && !mName.isEmpty()) {
             mName = "";
             mNameCode = "";
@@ -957,8 +1195,8 @@ public class MarketActivity extends AppCompatActivity {
             }
 
             @Override
-            public void onError(String message) {
                 // 名称反查失败不打扰看盘
+            public void onError(String message) {
             }
         });
     }

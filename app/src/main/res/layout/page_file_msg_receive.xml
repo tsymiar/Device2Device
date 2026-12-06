@@ -34,7 +34,6 @@
             android:layout_marginTop="4dp"
             android:gravity="center_vertical"
             android:orientation="horizontal">
-
             <!-- 与 Mac/Transfer 的设置项一致：ENOTCONN 是否走指数退避 -->
             <CheckBox
                 android:id="@+id/cb_file_trans_backoff"
@@ -45,7 +44,6 @@
                 android:text="@string/file_msg_backoff"
                 android:textColor="@color/ui_text_dim"
                 android:textSize="12sp" />
-
             <!-- 与 Mac/Transfer 的 Server 页齿轮一致：广播开启后对端（含 Mac）可自动发现本机 -->
             <CheckBox
                 android:id="@+id/cb_file_broadcast"
@@ -67,7 +65,6 @@
             android:text="@string/file_msg_receive_hint"
             android:textColor="@color/ui_text_dim"
             android:textSize="11sp" />
-
         <!-- 已接收文件列表：无记录时隐藏，点条目 / 链接跳系统下载管理器 -->
         <LinearLayout
             android:id="@+id/received_files_header"

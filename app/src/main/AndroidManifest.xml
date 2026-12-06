@@ -172,7 +172,11 @@
             android:excludeFromRecents="true"
             android:noHistory="true"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
-        <activity android:name=".activity.WaveActivity" android:label="@string/title_wave" android:theme="@style/Theme.MaterialComponents.DayNight.DarkActionBar" />
+        <activity
+            android:name=".activity.WaveActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode"
+            android:label="@string/title_wave"
+            android:theme="@style/WaveTheme" />
         <activity android:name=".activity.GraphActivity"
             android:label="@string/title_sensor_dashboard" />
         <activity android:name=".activity.SensorActivity" />

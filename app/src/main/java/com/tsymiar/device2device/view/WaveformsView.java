@@ -29,6 +29,8 @@ import com.tsymiar.device2device.utils.SoundRecord;
 
 import java.nio.ShortBuffer;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Locale;
 
 /**
  * 文件波形视图。
@@ -42,6 +44,19 @@ import java.util.ArrayList;
  */
 public class WaveformsView extends View {
     // Colors
+    /** 波形缩放变化时通知外部同步时基/幅度标签 */
+    public interface OnViewChangeListener {
+        void onZoomChanged(float amplitudeZoom, float timebaseZoom);
+    }
+
+    /** 单击波形区域跳转播放位置 */
+    public interface OnSeekListener {
+        void onSeek(int msecs);
+    }
+
+    private OnViewChangeListener mViewChangeListener;
+    private OnSeekListener mSeekListener;
+
     private final Paint mSelectedLinePaint;
     private final Paint mUnselectedLinePaint;
     private final Paint mTimeValuePaint;
@@ -50,8 +65,19 @@ public class WaveformsView extends View {
     private final Paint mBorderLinePaint;
     private final Paint mRegionFillPaint;
     private final Paint mRegionBorderPaint;
+    /** 处理后预览叠层 */
+    private final Paint mPreviewPaint;
     /** 播放指示线：固定 1 像素，不随缩放变粗 */
     private final Paint mPlayLinePaint;
+    /** 长按浮动提示 */
+    private final Paint mTooltipBgPaint;
+    private final Paint mTooltipTextPaint;
+    private boolean mTooltipVisible;
+    private float mTooltipX;
+    private float mTooltipY;
+    private int mTooltipMs;
+    private int mTooltipLo;
+    private int mTooltipHi;
     private int mLineOffset;
     private int mPlayFinish;
 
@@ -65,7 +91,8 @@ public class WaveformsView extends View {
     private int mOffset;
     private int mSelectionStart;
     private int mSelectionEnd;
-    private int mPlaybackPos;
+    /** 播放位置（毫秒），-1 表示无播放指示线 */
+    private float mPlaybackMs = -1f;
     private boolean mInitialized;
     private float mDensity;
     private int state = 0;
@@ -73,7 +100,9 @@ public class WaveformsView extends View {
     /** 连续缩放倍率：1 = 整条波形刚好铺满一屏；双指捏合逐帧更新，画面跟手 */
     private float mZoomFactor = 1f;
     private static final float MIN_ZOOM = 0.25f;
-    private static final float MAX_ZOOM = 32f;
+    /** 硬上限只兜底；实际上限按采样点密度动态算，避免放大到无意义的虚空 */
+    private static final float HARD_MAX_ZOOM = 65536f;
+    private float mMaxZoom = HARD_MAX_ZOOM;
     private final ScaleGestureDetector mScaleDetector;
     private final GestureDetector mGestureDetector;
 
@@ -88,6 +117,8 @@ public class WaveformsView extends View {
 
     /** 显示增益：和文件卡片的音量/增益滑杆联动，直接改变波形高度 */
     private float mDisplayGain = 1f;
+    /** 幅度缩放：由缩放条的 +/- 控制，与播放音量滑杆互不干扰 */
+    private float mDisplayZoom = 1f;
 
     /** 单指平移 / 长按框选 */
     private float mLastTouchX = -1f;
@@ -96,10 +127,26 @@ public class WaveformsView extends View {
     private boolean mRegionSelecting;
     private int mRegionStartX;
     private int mRegionEndX;
+    /** 框选开始时锁定变换，拖动过程中按同一坐标系换算帧，避免边放大边漂移 */
+    private float mRegionBasePxf;
+    private int mRegionBaseOffset;
+    private int mRegionAnchorFrame;
+
+    /** 处理后预览：包络按时间区间映射到当前视口 */
+    private short[] mPreviewMin = new short[0];
+    private short[] mPreviewMax = new short[0];
+    private int mPreviewStartMs;
+    private int mPreviewEndMs;
+    private float mPreviewStartFrame;
+    private float mPreviewEndFrame;
+    private short[] mPreviewPcm = new short[0];
+    private int mPreviewPcmStartSample;
+    private int mPreviewPcmChannels;
 
     /** 批量绘制波形线的顶点缓冲（{@code x0,y0,x1,y1} × N），避免逐像素 drawLine */
     private float[] mLines = new float[0];
     private float[] mSelectedLines = new float[0];
+    private float[] mPreviewLines = new float[0];
 
     public int getPlayFinish() {
         return mPlayFinish;
@@ -135,42 +182,54 @@ public class WaveformsView extends View {
         mPlayLinePaint = new Paint();
         mPlayLinePaint.setColor(Color.rgb(246, 131, 126));
         mPlayLinePaint.setStrokeWidth(1f);
+        int waveColor = ContextCompat.getColor(getContext(), R.color.wave_accent);
         mSelectedLinePaint = new Paint();
         mSelectedLinePaint.setAntiAlias(false);
-        mSelectedLinePaint.setColor(Color.rgb(39, 199, 175));
+        mSelectedLinePaint.setColor(waveColor);
         mUnselectedLinePaint = new Paint();
         mUnselectedLinePaint.setAntiAlias(false);
-        mUnselectedLinePaint.setColor(Color.rgb(39, 199, 175));
+        mUnselectedLinePaint.setColor(waveColor);
         mCenterLinePaint = new Paint();
-        mCenterLinePaint.setColor(Color.rgb(39, 199, 175));
+        mCenterLinePaint.setColor(waveColor);
         mBorderLinePaint = new Paint();
         mBorderLinePaint.setColor(Color.rgb(169, 169, 169));
+        mPreviewPaint = new Paint();
+        mPreviewPaint.setAntiAlias(false);
+        mPreviewPaint.setColor(ContextCompat.getColor(getContext(), R.color.wave_preview));
+        mPreviewPaint.setStrokeWidth(0f);
         mTimeValuePaint = new Paint();
         mTimeValuePaint.setTextSize(12);
         mTimeValuePaint.setAntiAlias(true);
         mTimeValuePaint.setColor(ContextCompat.getColor(getContext(), R.color.time_value));
         mTimeValuePaint.setShadowLayer(2, 1, 1,
                 ContextCompat.getColor(getContext(), R.color.time_value_shadow));
+        mTooltipBgPaint = new Paint();
+        mTooltipBgPaint.setColor(Color.argb(224, 48, 48, 48));
+        mTooltipTextPaint = new Paint(mTimeValuePaint);
+        mTooltipTextPaint.setColor(Color.WHITE);
+        mTooltipTextPaint.setShadowLayer(0, 0, 0, 0);
         mRegionFillPaint = new Paint();
-        mRegionFillPaint.setColor(Color.argb(56, 39, 199, 175));
+        mRegionFillPaint.setColor(Color.argb(56,
+                Color.red(waveColor), Color.green(waveColor), Color.blue(waveColor)));
         mRegionFillPaint.setStyle(Paint.Style.FILL);
         mRegionBorderPaint = new Paint();
-        mRegionBorderPaint.setColor(Color.rgb(39, 199, 175));
+        mRegionBorderPaint.setColor(waveColor);
         mRegionBorderPaint.setStrokeWidth(1.5f);
         mRegionBorderPaint.setPathEffect(new DashPathEffect(new float[]{4f, 3f}, 0f));
 
         mSoundRecord = null;
         mLenByZoomLevel = null;
         mOffset = 0;
-        mPlaybackPos = -1;
+        mPlaybackMs = -1f;
+        mTooltipVisible = false;
         mDensity = 1.0f;
         mInitialized = false;
 
         mScaleDetector = new ScaleGestureDetector(context,
                 new ScaleGestureDetector.SimpleOnScaleGestureListener() {
                     @Override
-                    public boolean onScale(ScaleGestureDetector detector) {
                         // 捏合焦点锁在两指中心，画面实时跟手
+                    public boolean onScale(ScaleGestureDetector detector) {
                         setZoomFactor(mZoomFactor * detector.getScaleFactor(),
                                 detector.getFocusX());
                         return true;
@@ -182,12 +241,26 @@ public class WaveformsView extends View {
                     public void onLongPress(MotionEvent e) {
                         mRegionSelecting = true;
                         mRegionStartX = mRegionEndX = (int) e.getX();
+                        mRegionBasePxf = Math.max(0.0001f, pixelsPerFrame());
+                        mRegionBaseOffset = mOffset;
+                        mRegionAnchorFrame = Math.round(mOffset + e.getX() / mRegionBasePxf);
+                        mSelectionStart = mSelectionEnd = mRegionAnchorFrame;
+                        showTooltip(e.getX(), e.getY());
+                        notifyZoomChanged();
                         invalidate();
                     }
 
                     @Override
-                    public boolean onDoubleTap(MotionEvent e) {
+                    public boolean onSingleTapConfirmed(MotionEvent e) {
+                        if (mSoundRecord == null || mSeekListener == null) return false;
+                        int msecs = pixelsToAbsoluteMillisecs((int) e.getX());
+                        mSeekListener.onSeek(Math.max(0, msecs));
+                        return true;
+                    }
+
+                    @Override
                         // 双击就地放大一档
+                    public boolean onDoubleTap(MotionEvent e) {
                         setZoomFactor(mZoomFactor * 2f, e.getX());
                         return true;
                     }
@@ -205,10 +278,16 @@ public class WaveformsView extends View {
         computeZoomBase();
         buildEnvelope();
         // 换文件时从"整条铺满一屏"开始，别把上一首的缩放/偏移带过来
+        updateMaxZoom();
         mZoomFactor = 1f;
+        mDisplayZoom = 1f;
         mOffset = 0;
         mRegionSelecting = false;
+        hideTooltip();
         mSelectionStart = mSelectionEnd = 0;
+        mPreviewMin = new short[0];
+        mPreviewMax = new short[0];
+        notifyZoomChanged();
     }
 
     public boolean isInitialized() {
@@ -224,8 +303,42 @@ public class WaveformsView extends View {
         setZoomFactor((float) Math.pow(2, 1 - zoomLevel), getMeasuredWidth() / 2f);
     }
 
+    public float getZoomFactor() {
+        return mZoomFactor;
+    }
+
+    public float getDisplayZoom() {
+        return mDisplayZoom;
+    }
+
+    public void setOnViewChangeListener(OnViewChangeListener listener) {
+        mViewChangeListener = listener;
+    }
+
+    public void setOnSeekListener(OnSeekListener listener) {
+        mSeekListener = listener;
+    }
+
+    private void notifyZoomChanged() {
+        if (mViewChangeListener != null) {
+            mViewChangeListener.onZoomChanged(mDisplayZoom, mZoomFactor);
+        }
+    }
+
+    public void zoomAmplitudeIn() {
+        mDisplayZoom = Math.min(20f, mDisplayZoom * 1.5f);
+        notifyZoomChanged();
+        invalidate();
+    }
+
+    public void zoomAmplitudeOut() {
+        mDisplayZoom = Math.max(0.5f, mDisplayZoom / 1.5f);
+        notifyZoomChanged();
+        invalidate();
+    }
+
     public boolean canZoomIn() {
-        return mZoomFactor < MAX_ZOOM;
+        return mZoomFactor < mMaxZoom;
     }
 
     public boolean canZoomOut() {
@@ -240,9 +353,18 @@ public class WaveformsView extends View {
         setZoomFactor(mZoomFactor / 2f, getMeasuredWidth() / 2f);
     }
 
+    /** 一键全览：整条波形铺满一屏，并回到起点 */
+    public void fitToView() {
+        mZoomFactor = 1f;
+        mOffset = 0;
+        clampOffset();
+        notifyZoomChanged();
+        invalidate();
+    }
+
     /** 连续设置缩放倍率，并把 (focusX, 焦点帧) 保持在原来的屏幕位置 */
     private void setZoomFactor(float target, float focusX) {
-        target = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, target));
+        target = Math.max(MIN_ZOOM, Math.min(mMaxZoom, target));
         if (Math.abs(target - mZoomFactor) < 0.0005f) return;
         float oldPxf = pixelsPerFrame();
         float focusFrame = mOffset + focusX / oldPxf;
@@ -252,6 +374,22 @@ public class WaveformsView extends View {
             mOffset = Math.round(focusFrame - focusX / newPxf);
             clampOffset();
         }
+        notifyZoomChanged();
+        invalidate();
+    }
+
+    /** 让 [startFrame, endFrame] 尽量铺满当前视口，并同步选区与缩放标签 */
+    private void fitFrames(int startFrame, int endFrame) {
+        if (mSoundRecord == null || endFrame <= startFrame) return;
+        int span = endFrame - startFrame;
+        float target = (float) Math.max(1, maxPos()) / span * 0.95f;
+        mZoomFactor = Math.max(MIN_ZOOM, Math.min(mMaxZoom, target));
+        int visible = visibleFrames();
+        mOffset = Math.round(startFrame - Math.max(0, visible - span) / 2f);
+        clampOffset();
+        mSelectionStart = startFrame;
+        mSelectionEnd = endFrame;
+        notifyZoomChanged();
         invalidate();
     }
 
@@ -259,12 +397,7 @@ public class WaveformsView extends View {
     private void zoomToRegion(int x0, int x1) {
         if (x1 - x0 < 12) return;
         float pxf = pixelsPerFrame();
-        float startFrame = mOffset + x0 / pxf;
-        float target = mZoomFactor * (float) getMeasuredWidth() / (x1 - x0);
-        mZoomFactor = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, target));
-        mOffset = Math.round(startFrame);
-        clampOffset();
-        invalidate();
+        fitFrames(Math.round(mOffset + x0 / pxf), Math.round(mOffset + x1 / pxf));
     }
 
     /** 每帧占多少像素：level-1 整条铺满一屏为基准，再乘用户缩放倍率 */
@@ -295,28 +428,60 @@ public class WaveformsView extends View {
         return (int) (1.0 * seconds * mSampleRate / mSamplesPerFrame + 0.5);
     }
 
+    /** 时间→像素：沿用当前连续缩放倍率，和绘制用的 pixelsPerFrame() 保持一致 */
     public int secondsToPixels(double seconds) {
-        double z = mZoomFactorByZoomLevel[mZoomLevel];
-        return (int) (z * seconds * mSampleRate / mSamplesPerFrame + 0.5);
+        double frames = seconds * mSampleRate / Math.max(1, mSamplesPerFrame);
+        return (int) (frames * pixelsPerFrame() + 0.5);
     }
 
     public double pixelsToSeconds(int pixels) {
-        double z = mZoomFactorByZoomLevel[0];
-        return (mSoundRecord.getNumFramesFloat() * 2 * (double) mSamplesPerFrame / (mSampleRate * z));
+        double frames = pixels / Math.max(0.0001f, pixelsPerFrame());
+        return frames * mSamplesPerFrame / Math.max(1, mSampleRate);
     }
 
     public int millisecsToPixels(int msecs) {
-        double z = mZoomFactorByZoomLevel[mZoomLevel];
-        return (int) ((msecs * 1.0 * mSampleRate * z) / (1000.0 * mSamplesPerFrame) + 0.5);
+        return secondsToPixels(msecs / 1000.0);
     }
 
     public int pixelsToMillisecs(int pixels) {
-        double z = mZoomFactorByZoomLevel[mZoomLevel];
-        return (int) (pixels * (1000.0 * mSamplesPerFrame) / (mSampleRate * z) + 0.5);
+        return (int) (pixelsToSeconds(pixels) * 1000 + 0.5);
+    }
+
+    public int pixelsToAbsoluteMillisecs(int pixels) {
+        double frames = mOffset + pixels / Math.max(0.0001f, pixelsPerFrame());
+        return (int) (frames * mSamplesPerFrame * 1000.0 / Math.max(1, mSampleRate) + 0.5);
     }
 
     public int pixelsToMillisecsTotal() {
         return (int) (mSoundRecord.getNumFramesFloat() * 1000.0 * mSamplesPerFrame / mSampleRate + 0.5);
+    }
+
+    /** 当前视口对应的绝对毫秒范围，至少保证 20ms 有效跨度 */
+    public int[] getVisibleRangeMs() {
+        int total = pixelsToMillisecsTotal();
+        int width = getMeasuredWidth() > 0 ? getMeasuredWidth() : getWidth();
+        int start = Math.max(0, Math.min(pixelsToAbsoluteMillisecs(0), total));
+        int end = Math.max(start, Math.min(pixelsToAbsoluteMillisecs(width), total));
+        if (end - start < 20) {
+            int center = (start + end) / 2;
+            start = Math.max(0, center - 10);
+            end = Math.min(total, start + 20);
+            if (end <= start) {
+                start = 0;
+                end = total;
+            }
+        }
+        return new int[]{start, end};
+    }
+
+    /** 把指定时间移到当前视口中央；进度条拖动时用它改变波形显示范围。 */
+    public void centerOnMillis(int msecs) {
+        if (mSoundRecord == null || mSampleRate <= 0 || mSamplesPerFrame <= 0) return;
+        int frame = secondsToFrames(msecs / 1000.0);
+        mOffset = frame - visibleFrames() / 2;
+        clampOffset();
+        notifyZoomChanged();
+        invalidate();
     }
 
     public void setParameters(int start, int end, int offset) {
@@ -337,8 +502,38 @@ public class WaveformsView extends View {
         return mOffset;
     }
 
-    public void setPlayback(int pos) {
-        mPlaybackPos = pos;
+    /** 在主波形上叠加另一颜色的处理后包络，[startMs,endMs] 对应包络数组覆盖的时间范围 */
+    public void setPreviewEnvelope(short[] min, short[] max, int startMs, int endMs) {
+        mPreviewMin = min;
+        mPreviewMax = max;
+        mPreviewStartMs = startMs;
+        mPreviewEndMs = endMs;
+        double framesPerMs = mSampleRate / (1000.0 * Math.max(1, mSamplesPerFrame));
+        mPreviewStartFrame = (float) (startMs * framesPerMs);
+        mPreviewEndFrame = (float) (endMs * framesPerMs);
+        invalidate();
+    }
+
+    public void setPreviewPcm(short[] pcm, int startSample, int channels) {
+        mPreviewPcm = pcm;
+        mPreviewPcmStartSample = startSample;
+        mPreviewPcmChannels = Math.max(1, channels);
+        invalidate();
+    }
+
+    public void clearPreviewEnvelope() {
+        mPreviewMin = new short[0];
+        mPreviewMax = new short[0];
+        mPreviewStartFrame = 0f;
+        mPreviewEndFrame = 0f;
+        mPreviewPcm = new short[0];
+        invalidate();
+    }
+
+    /** 设置播放位置（毫秒），-1 清除播放指示线 */
+    public void setPlayback(float msecs) {
+        mPlaybackMs = msecs;
+        invalidate();
     }
 
     /** 波形显示增益（0.1× ~ 3×），与文件卡片的音量滑杆联动 */
@@ -350,10 +545,43 @@ public class WaveformsView extends View {
     public void recomputeHeights(float density) {
         mDensity = density;
         mTimeValuePaint.setTextSize((int) (12 * density));
+        mTooltipTextPaint.setTextSize((int) (12 * density));
         invalidate();
     }
-
     // ---------- 交互 ----------
+
+    /** 长按/框选拖动时更新浮动提示：触点对应的绝对时间与采样幅度范围 */
+    private void showTooltip(float x, float y) {
+        if (mSoundRecord == null || mSampleRate <= 0 || mSamplesPerFrame <= 0) return;
+        mTooltipVisible = true;
+        mTooltipX = x;
+        mTooltipY = y;
+        int px = Math.max(0, Math.min(getMeasuredWidth() - 1, (int) x));
+        float pxf = Math.max(0.0001f, pixelsPerFrame());
+        int limit = Math.min(mNumSamples, mSoundRecord.getNumSamples());
+        float pxPerSample = pxf / Math.max(1, mSamplesPerFrame);
+        int s0;
+        int s1;
+        if (pxPerSample >= 1.5f && mRawSamples != null) {
+            float samplePos = mOffset * mSamplesPerFrame + px / pxPerSample;
+            s0 = Math.max(0, Math.round(samplePos));
+            s1 = Math.min(limit, s0 + 1);
+        } else {
+            double frameStart = mOffset + px / pxf;
+            s0 = Math.max(0, (int) (frameStart * mSamplesPerFrame));
+            s1 = Math.min(limit, (int) Math.ceil((frameStart + 1 / pxf) * mSamplesPerFrame));
+        }
+        if (s1 <= s0) s1 = Math.min(limit, s0 + 1);
+        int[] env = new int[2];
+        envelopeOf(s0, s1, env);
+        mTooltipLo = env[0];
+        mTooltipHi = env[1];
+        mTooltipMs = pixelsToAbsoluteMillisecs(px);
+    }
+
+    private void hideTooltip() {
+        mTooltipVisible = false;
+    }
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
@@ -365,13 +593,18 @@ public class WaveformsView extends View {
         if (mRegionSelecting) {
             if (action == MotionEvent.ACTION_MOVE) {
                 mRegionEndX = x;
+                int endFrame = Math.round(mRegionBaseOffset + x / mRegionBasePxf);
+                mSelectionStart = Math.min(mRegionAnchorFrame, endFrame);
+                mSelectionEnd = Math.max(mRegionAnchorFrame, endFrame);
+                showTooltip(event.getX(), event.getY());
+                notifyZoomChanged();
                 invalidate();
             } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-                if (action == MotionEvent.ACTION_UP) {
-                    zoomToRegion(Math.min(mRegionStartX, mRegionEndX),
-                            Math.max(mRegionStartX, mRegionEndX));
+                if (action == MotionEvent.ACTION_UP && mSelectionEnd > mSelectionStart) {
+                    fitFrames(mSelectionStart, mSelectionEnd);
                 }
                 mRegionSelecting = false;
+                hideTooltip();
                 invalidate();
             }
             mLastTouchX = -1;
@@ -384,9 +617,9 @@ public class WaveformsView extends View {
             getParent().requestDisallowInterceptTouchEvent(true);
         } else if (action == MotionEvent.ACTION_MOVE) {
             if (!mScaleDetector.isInProgress() && event.getPointerCount() == 1
-                    && mLastTouchX >= 0) {
                 // 单指拖动：用浮点 X 位移换算帧偏移，不足一帧的部分留到下次事件，
                 // 放大后也不会因为每次位移 <1 帧而完全不动
+                    && mLastTouchX >= 0) {
                 float dx = event.getX() - mLastTouchX;
                 mLastTouchX = event.getX();
                 mPanRemainder -= dx / pixelsPerFrame();
@@ -397,6 +630,7 @@ public class WaveformsView extends View {
                     mPanRemainder -= whole;
                     clampOffset();
                     if (mOffset != before + whole) mPanRemainder = 0; // 到边界了，别攒着回弹
+                    notifyZoomChanged();
                     invalidate();
                 }
             }
@@ -407,7 +641,6 @@ public class WaveformsView extends View {
         }
         return true;
     }
-
     // ---------- 波形数据 ----------
 
     /** 时间/帧换算用的级别表；绘制已不再依赖分级高度数组 */
@@ -426,6 +659,21 @@ public class WaveformsView extends View {
         }
         mZoomLevel = 1;
         mInitialized = true;
+    }
+
+    /** 最大倍率控制在“一个采样点最多 2px”，再放大只会看到同样的像素块 */
+    private void updateMaxZoom() {
+        int width = Math.max(1, getWidth());
+        int samples = Math.max(1, mNumSamples);
+        mMaxZoom = Math.max(1f, Math.min(HARD_MAX_ZOOM, 2f * samples / width));
+    }
+
+    @Override
+    protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+        super.onSizeChanged(w, h, oldw, oldh);
+        updateMaxZoom();
+        mZoomFactor = Math.min(mZoomFactor, mMaxZoom);
+        invalidate();
     }
 
     /**
@@ -447,7 +695,7 @@ public class WaveformsView extends View {
         int len = (mNumSamples + base - 1) / base;
         short[] min = new short[len];
         short[] max = new short[len];
-        int peak = 1;
+        int actualPeak = 1;
         for (int b = 0; b < len; b++) {
             int from = b * base;
             int to = Math.min(mNumSamples, from + base);
@@ -460,9 +708,13 @@ public class WaveformsView extends View {
             }
             min[b] = (short) lo;
             max[b] = (short) hi;
-            if (hi > peak) peak = hi;
+            if (hi > actualPeak) actualPeak = hi;
         }
-        mEnvMaxAbs = peak;
+        short[] sortedMax = max.clone();
+        Arrays.sort(sortedMax);
+        int percentile = sortedMax[Math.min(sortedMax.length - 1,
+                (int) (sortedMax.length * 0.98))];
+        mEnvMaxAbs = Math.max(1, percentile > 0 ? percentile : actualPeak);
         mEnvMin.add(min);
         mEnvMax.add(max);
 
@@ -499,7 +751,7 @@ public class WaveformsView extends View {
     private int sampleAbs(int s) {
         int v = mRawSamples.get(s * mChannels) & 0xFFFF;
         if (v >= 0x8000) v = 0x10000 - v;
-        return v;
+        return Math.min(32767, v);
     }
 
     /** 查询 [s0, s1) 采样的振幅范围：lo = 最小绝对值，hi = 峰值 */
@@ -533,6 +785,23 @@ public class WaveformsView extends View {
     }
 
     // ---------- 绘制 ----------
+    private static String formatTimeMs(int ms) {
+        int value = Math.max(0, ms);
+        int secs = value / 1000;
+        return String.format(Locale.US, "%02d:%02d.%03d",
+                secs / 60, secs % 60, value % 1000);
+    }
+
+    /** 与录音分贝卡一致的 dBFS 下限 */
+    private static final double DBFS_FLOOR = -90.0;
+
+    /** PCM 绝对振幅 → 相对满刻度增益（dBFS，0 dB 为满刻度） */
+    private static String formatGainDb(int abs) {
+        double db = abs <= 0 ? DBFS_FLOOR
+                : Math.max(DBFS_FLOOR, 20.0 * Math.log10(abs / 32768.0));
+        return String.format(Locale.US, "%.1f", db);
+    }
+
 
     @Override
     protected void onDraw(Canvas canvas) {
@@ -563,11 +832,40 @@ public class WaveformsView extends View {
         float pxf = pixelsPerFrame();
         int totalFrames = maxPos();
         int samples = Math.min(mNumSamples, mSoundRecord.getNumSamples());
-        float scale = (height / 2f - 2f) / mEnvMaxAbs * mDisplayGain;
+        float scale = (height / 2f - 2f) / mEnvMaxAbs * mDisplayGain * mDisplayZoom;
+        float pxPerSample = pxf / Math.max(1, mSamplesPerFrame);
+        boolean sampleMode = pxPerSample >= 1.5f && mRawSamples != null;
         int[] env = new int[2];
         int n = 0;
         int ns = 0;
+        float prevX = -1f;
+        float prevY = 0f;
+        int minY = mLineOffset / 2;
+        int maxY = measuredHeight - minY - 1;
         for (int x = 0; x < measuredWidth; x++) {
+            if (sampleMode) {
+                float samplePos = mOffset * mSamplesPerFrame + x / pxPerSample;
+                int s = Math.round(samplePos);
+                if (s < 0 || s >= samples) continue;
+                int value = mRawSamples.get(s * mChannels) & 0xFFFF;
+                if (value >= 0x8000) value -= 0x10000;
+                float y = ctr - value * scale;
+                if (y < minY) y = minY;
+                if (y > maxY) y = maxY;
+                boolean selected = s / mSamplesPerFrame >= mSelectionStart
+                        && s / mSamplesPerFrame < mSelectionEnd;
+                float[] dst = selected ? mSelectedLines : mLines;
+                int idx = selected ? ns : n;
+                if (prevX >= 0) {
+                    dst[idx] = prevX; dst[idx + 1] = prevY;
+                    dst[idx + 2] = x;   dst[idx + 3] = y;
+                    if (selected) ns = idx + 4; else n = idx + 4;
+                }
+                prevX = x;
+                prevY = y;
+                continue;
+            }
+
             double frameStart = mOffset + x / pxf;
             if (frameStart >= totalFrames) break;
             int frame = (int) frameStart;
@@ -582,12 +880,11 @@ public class WaveformsView extends View {
 
             boolean selected = frame >= mSelectionStart && frame < mSelectionEnd;
             float[] dst = selected ? mSelectedLines : mLines;
-            int idx = selected ? ns : n;
             // 上、下各一段：保留该像素列内的峰值范围，缩小也不丢尖峰
+            int idx = selected ? ns : n;
             dst[idx] = x; dst[idx + 1] = ctr - hi; dst[idx + 2] = x; dst[idx + 3] = ctr - lo;
             dst[idx + 4] = x; dst[idx + 5] = ctr + lo; dst[idx + 6] = x; dst[idx + 7] = ctr + hi;
             if (selected) ns = idx + 8; else n = idx + 8;
-
         }
         if (n > 0) canvas.drawLines(mLines, 0, n, mUnselectedLinePaint);
         if (ns > 0) canvas.drawLines(mSelectedLines, 0, ns, mSelectedLinePaint);
@@ -595,8 +892,97 @@ public class WaveformsView extends View {
         // 播放指示线：按帧→像素的反变换画一次。放大后一个帧可能占多个像素列，
         // 放在循环里会画出一排相邻竖线（看起来变粗）；独立绘制始终 1px，
         // 并且随 mOffset / pxf 一起移动，缩放/平移后仍对齐同一时间点。
-        if (mPlaybackPos >= 0 && mPlayFinish != 1 && pxf > 0) {
-            float playX = (mPlaybackPos - mOffset) * pxf;
+        int pn = 0;
+        if (mPreviewLines.length < need) mPreviewLines = new float[need];
+        if (mPreviewPcm.length > 0 && mSamplesPerFrame > 0) {
+            int prevPx = -1;
+            float prevUpper = 0f;
+            float prevLower = 0f;
+            int previewFrames = mPreviewPcm.length / Math.max(1, mPreviewPcmChannels);
+            for (int x = 0; x < measuredWidth; x++) {
+                double frameStart = mOffset + x / Math.max(0.0001f, pxf);
+                int s0 = (int) (frameStart * mSamplesPerFrame) - mPreviewPcmStartSample;
+                int s1 = (int) Math.ceil((frameStart + 1 / pxf) * mSamplesPerFrame)
+                        - mPreviewPcmStartSample;
+                s0 = Math.max(0, s0);
+                s1 = Math.min(previewFrames, s1);
+                if (s0 >= s1) {
+                    prevPx = -1;
+                    continue;
+                }
+                int peak = 0;
+                for (int s = s0; s < s1; s++) {
+                    int value = mPreviewPcm[s * mPreviewPcmChannels] & 0xFFFF;
+                    if (value >= 0x8000) value -= 0x10000;
+                    int abs = Math.abs(value);
+                    if (abs > peak) peak = abs;
+                }
+                float y = ctr - peak * scale;
+                if (y < minY) y = minY;
+                float y2 = 2 * ctr - y;
+                if (y2 > maxY) y2 = maxY;
+                if (prevPx >= 0) {
+                    mPreviewLines[pn++] = prevPx;
+                    mPreviewLines[pn++] = prevUpper;
+                    mPreviewLines[pn++] = x;
+                    mPreviewLines[pn++] = y;
+                    mPreviewLines[pn++] = prevPx;
+                    mPreviewLines[pn++] = prevLower;
+                    mPreviewLines[pn++] = x;
+                    mPreviewLines[pn++] = y2;
+                }
+                prevPx = x;
+                prevUpper = y;
+                prevLower = y2;
+            }
+            if (pn > 0) canvas.drawLines(mPreviewLines, 0, pn, mPreviewPaint);
+        }
+        if (pn == 0 && mPreviewMax.length > 0 && mPreviewEndFrame > mPreviewStartFrame) {
+            int prevPx = -1;
+            float prevUpper = 0f;
+            float prevLower = 0f;
+            int last = mPreviewMax.length - 1;
+            for (int x = 0; x < measuredWidth; x++) {
+                double frame = mOffset + x / Math.max(0.0001f, pxf);
+                if (frame < mPreviewStartFrame || frame > mPreviewEndFrame) {
+                    prevPx = -1;
+                    continue;
+                }
+                float ratio = (float) ((frame - mPreviewStartFrame)
+                        / (mPreviewEndFrame - mPreviewStartFrame));
+                float pos = Math.max(0f, ratio * mPreviewMax.length - 0.5f);
+                int base = (int) pos;
+                int b0 = Math.min(last, base);
+                int b1 = Math.min(last, b0 + 1);
+                float t = Math.max(0f, Math.min(1f, pos - base));
+                float lo = mPreviewMin[b0] + (mPreviewMin[b1] - mPreviewMin[b0]) * t;
+                float hi = mPreviewMax[b0] + (mPreviewMax[b1] - mPreviewMax[b0]) * t;
+                float value = Math.max(Math.abs(lo), Math.abs(hi));
+                float y = ctr - value * scale;
+                if (y < minY) y = minY;
+                float y2 = 2 * ctr - y;
+                if (y2 > maxY) y2 = maxY;
+                if (prevPx >= 0) {
+                    mPreviewLines[pn++] = prevPx;
+                    mPreviewLines[pn++] = prevUpper;
+                    mPreviewLines[pn++] = x;
+                    mPreviewLines[pn++] = y;
+                    mPreviewLines[pn++] = prevPx;
+                    mPreviewLines[pn++] = prevLower;
+                    mPreviewLines[pn++] = x;
+                    mPreviewLines[pn++] = y2;
+                }
+                prevPx = x;
+                prevUpper = y;
+                prevLower = y2;
+            }
+            if (pn > 0) canvas.drawLines(mPreviewLines, 0, pn, mPreviewPaint);
+        }
+
+        if (mPlaybackMs >= 0 && mPlayFinish != 1 && pxf > 0) {
+            double playFrame = mPlaybackMs / 1000.0 * mSampleRate
+                    / Math.max(1, mSamplesPerFrame);
+            float playX = (float) ((playFrame - mOffset) * pxf);
             if (playX >= 0 && playX <= measuredWidth) {
                 canvas.drawLine(playX, 0, playX, measuredHeight, mPlayLinePaint);
                 canvas.drawCircle(playX, mLineOffset / 4, mLineOffset / 4, circlePaint);
@@ -606,12 +992,47 @@ public class WaveformsView extends View {
         }
 
         if (mRegionSelecting) {
-            int x0 = Math.min(mRegionStartX, mRegionEndX);
-            int x1 = Math.max(mRegionStartX, mRegionEndX);
+            float x0 = (mSelectionStart - mOffset) * pxf;
+            float x1 = (mSelectionEnd - mOffset) * pxf;
             canvas.drawRect(x0, mLineOffset / 2f, x1, measuredHeight - mLineOffset / 2f,
                     mRegionFillPaint);
             canvas.drawLine(x0, 0, x0, measuredHeight, mRegionBorderPaint);
             canvas.drawLine(x1, 0, x1, measuredHeight, mRegionBorderPaint);
+        }
+
+        int visS0 = Math.max(0, (int) (mOffset * mSamplesPerFrame));
+        int visS1 = Math.min(samples, (int) Math.ceil(
+                (mOffset + measuredWidth / Math.max(0.0001f, pxf)) * mSamplesPerFrame));
+        int[] visEnv = new int[2];
+        if (visS1 > visS0) {
+            envelopeOf(visS0, visS1, visEnv);
+        } else {
+            visEnv[0] = 0;
+            visEnv[1] = 0;
+        }
+        String range = formatTimeMs(pixelsToAbsoluteMillisecs(0)) + " ~ "
+                + formatTimeMs(pixelsToAbsoluteMillisecs(measuredWidth)) + " / "
+                + formatTimeMs(pixelsToMillisecsTotal());
+        range += String.format(Locale.US, ", %s ~ %s dB",
+                formatGainDb(visEnv[0]), formatGainDb(visEnv[1]));
+        canvas.drawText(range, 8, Math.max(24, mLineOffset - 6), mTimeValuePaint);
+
+        if (mTooltipVisible) {
+            String text = formatTimeMs(mTooltipMs)
+                    + String.format(Locale.US, ", %s ~ %s dB",
+                    formatGainDb(mTooltipLo), formatGainDb(mTooltipHi));
+            float tw = mTooltipTextPaint.measureText(text);
+            float th = mTooltipTextPaint.getTextSize() + 10f;
+            float bx = Math.max(2f, Math.min(measuredWidth - tw - 10f,
+                    mTooltipX - tw / 2f - 4f));
+            float clearance = 56f * getResources().getDisplayMetrics().density;
+            float by = mTooltipY - th - clearance;
+            if (by < 0f) {
+                by = mTooltipY + clearance;
+            }
+            by = Math.max(0f, Math.min(measuredHeight - th, by));
+            canvas.drawRect(bx, by, bx + tw + 8f, by + th, mTooltipBgPaint);
+            canvas.drawText(text, bx + 4f, by + th - 5f, mTooltipTextPaint);
         }
     }
 }

@@ -37,6 +37,7 @@ foreach(item IN LISTS build_list)
         message(WARNING "${CMAKE_SOURCE_DIR}/${item} does not contain a CMakeLists.txt file.")
     endif()
 endforeach()
+add_subdirectory(dsp)
 # add_subdirectory(template)
 AUX_SOURCE_DIRECTORY(. DIR_SRCS)
 # Creates and names a library, sets it as either STATIC
@@ -101,7 +102,7 @@ target_link_libraries( # Specifies the target library.
         jniComm
         # template
         ${PROJECT_SOURCE_DIR}/../../../jniLibs/${ANDROID_ABI}/libscadup.so
-        Network converter callback timestamp texture
+        Network converter callback timestamp texture audioDsp
         # Links the target library to the log library
         # included in the NDK.
         ${log-lib} ${android} ${SLES} ${EGL} ${GLESv2} ${mediandk})

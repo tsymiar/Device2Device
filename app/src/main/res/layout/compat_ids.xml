@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="0dp"
+    android:layout_height="0dp"
+    android:orientation="vertical"
+    android:visibility="gone">
+
+    <View android:id="@+id/et_kcp_addr" android:layout_width="0dp" android:layout_height="0dp" />
+    <View android:id="@+id/et_kcp_msg" android:layout_width="0dp" android:layout_height="0dp" />
+    <View android:id="@+id/btn_http_stop" android:layout_width="0dp" android:layout_height="0dp" />
+    <View android:id="@+id/btn_http_copy" android:layout_width="0dp" android:layout_height="0dp" />
+    <View android:id="@+id/txt_kcp_self" android:layout_width="0dp" android:layout_height="0dp" />
+    <View android:id="@+id/ll_http_ops" android:layout_width="0dp" android:layout_height="0dp" />
+</LinearLayout>

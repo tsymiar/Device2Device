@@ -1,17 +1,31 @@
 <resources xmlns:app="http://schemas.android.com/apk/res-auto">
-
     <!-- Base application theme. -->
-    <style name="AppTheme" parent="Theme.AppCompat.DayNight.DarkActionBar">
+    <!-- Base application theme. -->
+
         <!-- Customize your theme here. -->
+        <!-- Customize your theme here. -->
+    <style name="AppTheme" parent="Theme.AppCompat.DayNight.DarkActionBar">
         <item name="colorPrimary">@color/colorPrimary</item>
         <item name="colorPrimaryDark">@color/colorPrimaryDark</item>
         <item name="colorAccent">@color/colorAccent</item>
     </style>
+    <!-- ===== File Message 对话框 =====
+         把重复的按钮 / 输入框视觉收到样式里，布局只留 id、文案和权重。
+         配色一律走 ui_* 语义色或带 enabled 态的 selector，日夜间自动切换。 -->
+    <!-- 主操作：Start Server / Connect / Send，实心底 + 40dp 胶囊 -->
+    <!-- 次操作：Select / Disconnect / Pull，描边，禁用时边框收掉 -->
+    <!-- 破坏性操作：Cancel / Delete Partial，红色描边；禁用态退回灰色 -->
+    <!-- SSH 客户端控制键按钮：紧凑、圆角、info 配色 -->
+    <!-- SSH 终端扩展控制键：比普通控制键更紧凑，方便一屏放下 Tab/Esc/方向键 -->
+    <!-- SSH 主操作键（发送）：实心墨青，突出层级 -->
 
     <style name="Text">
         <item name="android:background">@color/grid_line</item>
         <item name="android:padding">4sp</item>
         <item name="android:gravity">center</item>
+    <!-- ===== File Message 对话框 =====
+         把重复的按钮 / 输入框视觉收到样式里，布局只留 id、文案和权重。
+         配色一律走 ui_* 语义色或带 enabled 态的 selector，日夜间自动切换。 -->
         <item name="android:textSize">16sp</item>
         <item name="android:textColor">@color/text_style_fg</item>
         <item name="android:textStyle">bold</item>
@@ -23,9 +37,6 @@
         <item name="android:windowIsFloating">true</item>
     </style>
 
-    <!-- ===== File Message 对话框 =====
-         把重复的按钮 / 输入框视觉收到样式里，布局只留 id、文案和权重。
-         配色一律走 ui_* 语义色或带 enabled 态的 selector，日夜间自动切换。 -->
 
     <style name="FileMsgSectionTitle">
         <item name="android:textColor">@color/ui_accent</item>
@@ -34,6 +45,7 @@
     </style>
 
     <style name="FileMsgField">
+    <!-- 主操作：Start Server / Connect / Send，实心底 + 40dp 胶囊 -->
         <item name="android:background">@drawable/bg_lan_field</item>
         <item name="android:gravity">center_vertical</item>
         <item name="android:maxLines">1</item>
@@ -45,12 +57,12 @@
         <item name="android:textSize">12sp</item>
     </style>
 
-    <!-- 主操作：Start Server / Connect / Send，实心底 + 40dp 胶囊 -->
     <style name="FileMsgButtonFilled" parent="Widget.MaterialComponents.Button">
         <item name="android:insetLeft">0dp</item>
         <item name="android:insetRight">0dp</item>
         <item name="android:insetTop">0dp</item>
         <item name="android:insetBottom">0dp</item>
+    <!-- 次操作：Select / Disconnect / Pull，描边，禁用时边框收掉 -->
         <item name="android:minWidth">0dp</item>
         <item name="android:minHeight">0dp</item>
         <item name="android:paddingStart">12dp</item>
@@ -62,35 +74,35 @@
         <item name="rippleColor">@color/ui_ripple</item>
     </style>
 
-    <!-- 次操作：Select / Disconnect / Pull，描边，禁用时边框收掉 -->
     <style name="FileMsgButtonOutline" parent="Widget.MaterialComponents.Button.OutlinedButton">
         <item name="android:insetLeft">0dp</item>
         <item name="android:insetRight">0dp</item>
         <item name="android:insetTop">0dp</item>
         <item name="android:insetBottom">0dp</item>
         <item name="android:minWidth">0dp</item>
+    <!-- 破坏性操作：Cancel / Delete Partial，红色描边；禁用态退回灰色 -->
         <item name="android:minHeight">0dp</item>
         <item name="android:paddingStart">12dp</item>
         <item name="android:paddingEnd">12dp</item>
         <item name="android:textColor">@color/sel_lan_link_text</item>
         <item name="android:textSize">12sp</item>
+    <!-- SSH 客户端控制键按钮：紧凑、圆角、info 配色 -->
         <item name="cornerRadius">20dp</item>
         <item name="rippleColor">@color/ui_ripple</item>
         <item name="strokeColor">@color/lan_btn_stroke</item>
         <item name="strokeWidth">1dp</item>
     </style>
 
-    <!-- 破坏性操作：Cancel / Delete Partial，红色描边；禁用态退回灰色 -->
     <style name="FileMsgButtonDanger" parent="FileMsgButtonOutline">
         <item name="android:textColor">@color/sel_file_danger</item>
         <item name="strokeColor">@color/sel_file_danger</item>
     </style>
 
-    <!-- SSH 客户端控制键按钮：紧凑、圆角、info 配色 -->
     <style name="CtrlKey" parent="Widget.MaterialComponents.Button">
         <item name="android:layout_width">wrap_content</item>
         <item name="android:layout_height">34dp</item>
         <item name="android:minWidth">0dp</item>
+    <!-- SSH 终端扩展控制键：比普通控制键更紧凑，方便一屏放下 Tab/Esc/方向键 -->
         <item name="android:minHeight">0dp</item>
         <item name="android:gravity">center</item>
         <item name="android:paddingStart">12dp</item>
@@ -99,10 +111,10 @@
         <item name="android:textColor">@color/ssh_key_text</item>
         <item name="backgroundTint">@color/ssh_key_bg</item>
         <item name="cornerRadius">17dp</item>
+    <!-- SSH 主操作键（发送）：实心墨青，突出层级 -->
         <item name="rippleColor">@color/ui_ripple</item>
     </style>
 
-    <!-- SSH 终端扩展控制键：比普通控制键更紧凑，方便一屏放下 Tab/Esc/方向键 -->
     <style name="CtrlKeyMini" parent="CtrlKey">
         <item name="android:layout_height">32dp</item>
         <item name="android:paddingStart">8dp</item>
@@ -111,10 +123,15 @@
         <item name="cornerRadius">16dp</item>
     </style>
 
-    <!-- SSH 主操作键（发送）：实心墨青，突出层级 -->
     <style name="CtrlKeyAccent" parent="CtrlKey">
         <item name="android:textColor">@color/ui_on_fill</item>
         <item name="backgroundTint">@color/ui_accent</item>
     </style>
 
+    <style name="WaveTheme" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/wave_accent</item>
+        <item name="colorPrimaryDark">@color/wave_primary_dark</item>
+        <item name="colorAccent">@color/wave_accent</item>
+        <item name="android:statusBarColor">@color/wave_primary_dark</item>
+    </style>
 </resources>

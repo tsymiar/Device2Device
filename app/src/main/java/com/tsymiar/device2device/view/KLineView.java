@@ -1,7 +1,9 @@
 package com.tsymiar.device2device.view;
 
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.DashPathEffect;
 import android.graphics.Paint;
 import android.graphics.Path;
@@ -27,10 +29,8 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * K线视图 —— MyAutomatic/toolset/matkline.py 绘图部分的 Android 版。
- * 主图蜡烛/分时折线 + MA + 多空标记；副图 成交量/MACD/RSI/KDJ 单击切换；
- * 交互：拖动平移、惯性滚动、双指缩放、长按十字跟随、点按出详情浮窗。
- * 头部第二行叠加「区间 ±x.xx%」：可见首尾收盘价的涨跌幅，随平移/缩放实时刷新。
+ * K线视图（对应 matkline.py）：主图蜡烛/分时 + MA/BOLL/标记，副图量/MACD/RSI/KDJ/CCI/DMI/OBV。
+ * 支持平移、惯性、缩放、十字光标与详情浮窗。
  */
 public class KLineView extends View {
 
@@ -38,13 +38,12 @@ public class KLineView extends View {
     public interface QuoteInfoListener {
         void onQuoteInfo(String text);
     }
-
-    // 配色：默认是深色盘，外层用 setPalette(MarketPalette) 按日间 / 夜间整套切换
+    // 配色由 setPalette 按日/夜切换
     private int mBg = 0xFF0E1116;
     private int mGrid = 0xFF20262F;
     private int mText = 0xFFB7BDC7;
-    private int mTextDim = 0xFF6B7280;
     // 红涨绿跌（与脚本 UP_COLOR/DOWN_COLOR 一致）
+    private int mTextDim = 0xFF6B7280;
     private int mUp = 0xFFD62728;
     private int mDown = 0xFF2CA02C;
     private int mFlat = 0xFF64748B;
@@ -52,9 +51,12 @@ public class KLineView extends View {
     private int mDif = 0xFFFFA726;
     private int mDea = 0xFF42A5F5;
     private int mRsi = 0xFFAB47BC;
+    private int mBollUpper = 0xFF00695C;
+    private int mBollLower = 0xFFC2185B;
     private int mTooltipBg = 0xEE151A21;
     private int mTooltipStroke = 0x664A5568;
     /** 浮窗文字：浮窗底在日间/夜间都是深色，所以单独取色，不能跟着页面正文色走 */
+    /** 浮窗文字：日间浅底深字、夜间深底浅字，单独取色，不直接跟页面正文色走 */
     private int mTooltipText = 0xFFE8EAED;
     private int mTooltipTextDim = 0xFF9AA4B2;
     /** 分时折线（1分钟等超短周期用折线代替蜡烛）：线色与下方半透明面积色 */
@@ -64,25 +66,40 @@ public class KLineView extends View {
     private int mAvg = 0xFFB45309;
 
     /** 副图标题带指标参数（脚本 PANEL_LABEL_FMT） */
-    private static final String[] PANEL_NAMES = {"成交量", "MACD(12,26,9)", "RSI(14)", "KDJ(9,3,3)"};
+    private static final String[] PANEL_NAMES = {"成交量", "MACD(12,26,9)", "RSI(14)", "KDJ(9,3,3)",
+            "CCI(14)", "DMI/ADX(14)", "OBV"};
     private static final int PANEL_VOLUME = 0;
     private static final int PANEL_MACD = 1;
     private static final int PANEL_RSI = 2;
     private static final int PANEL_KDJ = 3;
+    private static final int PANEL_CCI = 4;
+    private static final int PANEL_DMI = 5;
+    private static final int PANEL_OBV = 6;
     private static final int[] MA_WINDOWS = {5, 10, 20};
     private int[] mMaColors = {0xFFE8890C, 0xFF2F6FD0, 0xFF8A5CD6};
+    /** 主图曲线作为可选显示项，紧跟在多空标记位后面；中轨即 MA20，不重复列出 */
+    private static final int OVERLAY_BOLL_UPPER = MarkEngine.MK_COUNT;
+    private static final int OVERLAY_BOLL_LOWER = MarkEngine.MK_COUNT + 1;
+    private static final String[] OVERLAY_LABELS = {"BOLL上轨", "BOLL下轨"};
+    private static final int SELECTABLE_COUNT = MarkEngine.MK_COUNT + OVERLAY_LABELS.length;
 
     private final Paint mPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint mLinePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final TextPaint mTextPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+    /** 复用字型，避免每帧创建 */
+    private static final Typeface BOLD_TYPEFACE = Typeface.DEFAULT_BOLD;
+    private static final Typeface NORMAL_TYPEFACE = Typeface.DEFAULT;
 
     private List<Quote> mData = new ArrayList<>();
     private String mTitle = "";
     private String mName = "";      // 标的名称（股票名/商品中文名），显示在主图首行
-    /** 当前周期（1d/1w/1M/1Q/1Y…）：季线/年线的时间轴标签要按周期单独格式化 */
+    /** 当前周期（1d/1w/1M/1Q/1Y…） */
     private String mInterval = "1d";
-    /** 底部时间轴高度（随字号缩放变大，保证标签始终完整落在画布内） */
+    /** 底部时间轴高度 */
     private float mAxisHeight = 0f;
+    /** 时间轴格式化器按 pattern 复用 */
+    private SimpleDateFormat mAxisFormatter;
+    private String mAxisPattern = "";
     private int mPanelMode = PANEL_VOLUME;
     /**
      * 用户手动点选过的副图：-1 = 还没选过，跟随默认；
@@ -91,7 +108,7 @@ public class KLineView extends View {
     private int mPanelLocked = -1;
     /** true = 折线（分时）模式：1分钟这种超短周期下蜡烛过密，改画收盘价折线 */
     private boolean mLineMode = false;
-    /** 分时图的昨收（基准价）：<=0 表示没给，按数据里回溯（见 {@code prevClose}） */
+    /** 分时昨收基准价；<=0 时从数据回溯 */
     private float mPrevClose = 0f;
     private QuoteInfoListener mListener;
     /** 实时盘口快照，没有时为 null */
@@ -110,13 +127,19 @@ public class KLineView extends View {
     };
 
     private float mDensity = 2f;
+    private float mScaledDensity = 1f;
     private final RectF mMainRect = new RectF();
     private final RectF mPanelRect = new RectF();
     private float mHeaderHeight;
     private float mAxisTop;
 
+    /** 默认 / 最大 K 线槽宽，标记缩放也以默认槽宽为基准 */
+    private static final float DEFAULT_SLOT_DP = 8f;
+    private static final float MAX_SLOT_DP = 40f;
     /** 每根K线占的宽度(px)，双指缩放改变；视窗由此推出可显示的根数 */
     private float mSlot;
+    /** 亚像素拖动偏移，取值 (-slot, 0] */
+    private float mScrollOffsetX;
     private int mStart;        // 视窗首根下标
     private int mVisible;      // 视窗根数
     private int mSelected = -1;
@@ -125,29 +148,53 @@ public class KLineView extends View {
     /** 上一次生效的纵轴量程 [低, 高]：用于迟滞，避免刷新时整幅图上下抖 */
     private float[] mRange = null;
     /** 纵轴收窄的死区（占当前量程的比例）：小于它就不改量程 */
+    /** 量程跨度收窄的死区（占当前量程的比例）：小于它就不收窄，避免刷新抖动 */
     private static final float RANGE_DEAD_BAND = 0.03f;
 
+    /** 按数据版本缓存的价格序列与指标：拖动/缩放每一帧都读同一份结果 */
+    private int mDataVersion;
+    private int mIndicatorVersion = -1;
+    private float[] mCloses;
+    private float[] mHighs;
+    private float[] mLows;
+    private float[] mVolumes;
+    private float[] mMa5;
+    private float[] mMa10;
+    private float[] mMa20;
+    private Indicators.Boll mBoll;
+    private Indicators.Macd mMacd;
+    private float[] mRsiValues;
+    private Indicators.Kdj mKdj;
+    private float[] mCci;
+    private Indicators.Dmi mDmi;
+    private float[] mObv;
+    private float mCloseSum;
+    private float[] mClosePrefix;
+    private boolean mHasVolume;
+    /** 标记计算时实际开启的掩码，切换开关后据此重算 */
+    private int mMarksMask = -1;
+    private final float[] mMarkTextWidths = new float[MarkEngine.MK_COUNT];
+
     private float mLastX;
+    private int mActivePointerId = -1;
     private boolean mMoved;
     private boolean mScaling;
     private final ScaleGestureDetector mScaleDetector;
-    /** 长按进入十字光标跟随模式：按住期间手势只移动光标，不滚动（参考 PhoneStock） */
+    /** 长按进入十字光标跟随，暂停滚动 */
     private boolean mCrosshair;
     private final GestureDetector mGestureDetector;
-    /** fling 惯性滚动：拖动抬起后按速度继续滑行（参考 PhoneStock 的 VelocityTracker+Scroller） */
+    /** fling 惯性滚动状态 */
     private final OverScroller mScroller;
     private VelocityTracker mVelocityTracker;
-
     // ===== 多空标记 =====
-    // 同一根 K 线可能同时命中好几个（比如 MACD 金叉和 KDJ 低位金叉经常撞在一起），
-    // 所以按位存进 mMarks，绘制时同侧按顺序往下 / 往上错开，别叠成一坨。
-    // 位定义与计算在 MarkEngine（从本类拆出的纯函数部分）
-    /** 每根 K 线的多空标记，按位存（见 MarkEngine.MK_*），setData 时算好 */
+    // 同一根可能命中多个信号，按位存；位定义见 MarkEngine.MK_*。
+    /** 每根 K 线的多空标记，setData 时算好 */
     private int[] mMarks;
     /** 反弹 / 超买回落的颜色（深浅模式自适应），跟九转、金叉死叉用的涨跌色分开 */
     private int mReboundColor = 0xFFC2185B;
     /** 多空标记是否显示（行情页一个开关管全部标记） */
-    private boolean mShowSignals = true;
+    /** 启用的多空标记位掩码，每一位对应一个 MarkEngine.MK_* */
+    private int mEnabledMarks = (1 << MarkEngine.MK_COUNT) - 1;
 
     public KLineView(Context context) {
         this(context, null);
@@ -156,13 +203,14 @@ public class KLineView extends View {
     public KLineView(Context context, AttributeSet attrs) {
         super(context, attrs);
         mDensity = getResources().getDisplayMetrics().density;
-        mSlot = dp(8);
+        mScaledDensity = getResources().getDisplayMetrics().scaledDensity;
+        mSlot = dp(DEFAULT_SLOT_DP);
         setBackgroundColor(mBg);
         mScroller = new OverScroller(context);
         mGestureDetector = new GestureDetector(context, new GestureDetector.SimpleOnGestureListener() {
             @Override
-            public void onLongPress(MotionEvent e) {
                 // 长按后进入十字跟随：之后的 ACTION_MOVE 全部用于移动光标，滚动被挂起
+            public void onLongPress(MotionEvent e) {
                 if (mScaling || e.getPointerCount() > 1) return;
                 mCrosshair = true;
                 if (mVelocityTracker != null) mVelocityTracker.clear();
@@ -170,10 +218,11 @@ public class KLineView extends View {
             }
 
             @Override
+                // 双击复位：默认槽宽 + 跳最新
             public boolean onDoubleTap(MotionEvent e) {
-                // 双击复位：回到默认每根宽度并跳到最新一根（PhoneStock 无此交互，行情 App 常见补充）
                 mScroller.forceFinished(true);
-                mSlot = dp(8);
+                mSlot = dp(DEFAULT_SLOT_DP);
+                mScrollOffsetX = 0f;
                 mPendingTail = true;
                 mSelected = -1;
                 cancelTooltipHide();
@@ -193,16 +242,18 @@ public class KLineView extends View {
 
             @Override
             public boolean onScale(ScaleGestureDetector detector) {
-                if (mMainRect.width() <= 0) return true;
                 // 以手指落点下的那根 K 线为锚：缩放后让它仍停在原来的屏幕位置，
                 // 跟手不跳变。原先是把锚点拽到画面中心，双指缩放时整幅图会明显抖动。
+                if (mMainRect.width() <= 0) return true;
                 float focusX = detector.getFocusX();
-                int anchor = mStart + (int) Math.floor((focusX - mMainRect.left) / mSlot);
-                mSlot = clamp(mSlot * detector.getScaleFactor(), minSlot(), dp(40));
-                computeVisible();
                 // 反解 mStart 使 xOf(anchor) ≈ focusX，锚点始终贴着手指
+                int anchor = mStart + (int) Math.floor(
+                        (focusX - mMainRect.left - mScrollOffsetX) / mSlot);
+                mSlot = clamp(mSlot * detector.getScaleFactor(), minSlot(), dp(MAX_SLOT_DP));
+                computeVisible();
                 float desired = anchor + 0.5f - (focusX - mMainRect.left) / mSlot;
                 mStart = (int) Math.floor(desired);
+                mScrollOffsetX = (mStart - desired) * mSlot;
                 clampStart();
                 invalidate();
                 return true;
@@ -215,7 +266,7 @@ public class KLineView extends View {
         });
     }
 
-    /** 整套换色：日间 / 夜间由外层传入（见 MarketPalette），换完立即重绘 */
+    /** 整套换色并立即重绘 */
     public void setPalette(MarketPalette p) {
         if (p == null) return;
         mBg = p.bg;
@@ -230,6 +281,8 @@ public class KLineView extends View {
         mDif = p.dif;
         mDea = p.dea;
         mRsi = p.rsi;
+        mBollUpper = p.bollUpper;
+        mBollLower = p.bollLower;
         mTooltipBg = p.tooltipBg;
         mTooltipStroke = p.tooltipStroke;
         mTooltipText = p.tooltipText;
@@ -242,21 +295,65 @@ public class KLineView extends View {
         invalidate();
     }
 
-    /** 涨跌幅文本专用配色：按相对基准价的百分比符号取色，不能用 isUp()（那是阳线口径） */
+    /** 涨跌幅文本色：按百分比符号取色 */
     private int changeColor(float percent) {
         return percent > 0f ? mUp : (percent < 0f ? mDown : mFlat);
     }
 
     /** 九转与反弹信号的总开关（行情页上两者共用一个按钮） */
-    public void setShowSignals(boolean show) {
-        mShowSignals = show;
+    /** 全部标记类型与主图曲线都开启时的掩码 */
+    public static int allMarks() {
+        return (1 << SELECTABLE_COUNT) - 1;
+    }
+
+    /** 开关对话框名称，下标与 allMarks() 位一致 */
+    public static String[] signalLabels() {
+        String[] labels = new String[SELECTABLE_COUNT];
+        System.arraycopy(MarkEngine.MK_LABELS, 0, labels, 0, MarkEngine.MK_COUNT);
+        System.arraycopy(OVERLAY_LABELS, 0, labels, MarkEngine.MK_COUNT, OVERLAY_LABELS.length);
+        return labels;
+    }
+
+    public static int signalCount() {
+        return SELECTABLE_COUNT;
+    }
+
+    public static int markCount() {
+        return MarkEngine.MK_COUNT;
+    }
+
+    /** 主图曲线（非多空标记）占的位，迁移旧版只有标记开关的配置时用 */
+    public static int overlayMask() {
+        return allMarks() ^ ((1 << MarkEngine.MK_COUNT) - 1);
+    }
+
+    /** 按位启停某几类多空标记：0 表示全关，allMarks() 表示全开 */
+    public void setEnabledMarks(int mask) {
+        if (mEnabledMarks == mask) return;
+        mEnabledMarks = mask;
+        mMarks = mEnabledMarks == 0 ? new int[mData.size()] : MarkEngine.compute(mData, mEnabledMarks);
+        mMarksMask = mEnabledMarks;
         invalidate();
+    }
+
+    public int getEnabledMarks() {
+        return mEnabledMarks;
+    }
+
+    /** 兼容旧调用：true 全开、false 全关 */
+    public void setShowSignals(boolean show) {
+        setEnabledMarks(show ? allMarks() : 0);
     }
 
     /** true = 折线（分时）模式：1分钟这种超短周期下蜡烛过密，改画收盘价折线 */
     public void setLineMode(boolean lineMode) {
         if (mLineMode == lineMode) return;
         mLineMode = lineMode;
+        mRange = null;
+        mSlot = clamp(mSlot, minSlot(), dp(MAX_SLOT_DP));
+        mScrollOffsetX = 0f;
+        computeVisible();
+        clampStart();
         invalidate();
     }
 
@@ -273,7 +370,11 @@ public class KLineView extends View {
 
     /** 设置当前周期：季/年线的时间轴按周期出标签，避免长跨度下退化成年份刷屏 */
     public void setInterval(String interval) {
-        mInterval = interval == null || interval.isEmpty() ? "1d" : interval;
+        String next = interval == null || interval.isEmpty() ? "1d" : interval;
+        if (mInterval.equals(next)) return;
+        mInterval = next;
+        mRange = null;
+        invalidate();
     }
 
     public void setName(String name) {
@@ -299,21 +400,37 @@ public class KLineView extends View {
      * 贴尾时继续跟随最新；用户在看历史/选中某根时保持不动；量程迟滞防抖。
      */
     public void setData(String title, List<Quote> quotes) {
+        String oldTitle = mTitle;
         mTitle = title == null ? "" : title;
+        boolean symbolChanged = !oldTitle.equals(mTitle);
+        if (symbolChanged) {
+            mRange = null;
+            mSelected = -1;
+            cancelTooltipHide();
+        }
         int oldSize = mData.size();
-        boolean atTail = oldSize == 0 || mPendingTail || mStart + mVisible >= oldSize;
+        boolean resetView = symbolChanged || oldSize == 0;
+        boolean atTail = resetView || mPendingTail || mStart + mVisible >= oldSize;
         int keepStart = mStart;
-        int keepSelected = mSelected;
+        int keepSelected = resetView ? -1 : mSelected;
 
         mData = sanitize(quotes);
-        mMarks = MarkEngine.compute(mData);
-        mPendingTail = atTail;
         // 无成交量（如部分外汇源）时默认展示 MACD，而不是空面板（与脚本口径一致）；
-        // 用户手动切过副图后就一直用他选的那个，刷新不再覆盖（锁了成交量但该源没量才回落 MACD）
+        // 手动切过的副图保持锁定；锁了量但该源无量则回落 MACD
+        if (resetView) {
+            computeLayout();
+            mScrollOffsetX = 0f;
+        }
+        mDataVersion++;
+        mIndicatorVersion = -1;
+        ensureIndicatorCache();
+        mMarks = MarkEngine.compute(mData, mEnabledMarks);
+        mMarksMask = mEnabledMarks;
+        mPendingTail = atTail;
         if (mPanelLocked >= 0) {
-            mPanelMode = (mPanelLocked == PANEL_VOLUME && !hasVolume()) ? PANEL_MACD : mPanelLocked;
+            mPanelMode = (mPanelLocked == PANEL_VOLUME && !mHasVolume) ? PANEL_MACD : mPanelLocked;
         } else {
-            mPanelMode = hasVolume() ? PANEL_VOLUME : PANEL_MACD;
+            mPanelMode = mHasVolume ? PANEL_VOLUME : PANEL_MACD;
         }
         if (!atTail) {
             mStart = Math.max(0, Math.min(keepStart, Math.max(0, mData.size() - 1)));
@@ -326,7 +443,51 @@ public class KLineView extends View {
         invalidate();
     }
 
-    /** 入库前滤掉画不出/画了会毁图的行：无时间戳、四价非有限值、四价全 0（负油价等真实负值不误伤） */
+    /** 按数据版本缓存指标，绘制时复用 */
+    private void ensureIndicatorCache() {
+        if (mIndicatorVersion == mDataVersion && mCloses != null) return;
+        mIndicatorVersion = mDataVersion;
+        int n = mData.size();
+        mCloses = new float[n];
+        mHighs = new float[n];
+        mLows = new float[n];
+        mVolumes = new float[n];
+        mClosePrefix = new float[n + 1];
+        boolean hasVolume = false;
+        for (int i = 0; i < n; i++) {
+            Quote q = mData.get(i);
+            mCloses[i] = q.close;
+            mHighs[i] = q.high;
+            mLows[i] = q.low;
+            mVolumes[i] = q.volume;
+            mClosePrefix[i + 1] = mClosePrefix[i] + q.close;
+            if (q.volume > 0f) hasVolume = true;
+        }
+        mCloseSum = mClosePrefix[n];
+        mHasVolume = hasVolume;
+        mMa5 = Indicators.sma(mCloses, 5);
+        mMa10 = Indicators.sma(mCloses, 10);
+        mMa20 = Indicators.sma(mCloses, 20);
+        mBoll = Indicators.boll(mCloses, 20, 2f);
+        mMacd = Indicators.macd(mCloses, 12, 26, 9);
+        mRsiValues = Indicators.rsi(mCloses, 14);
+        mKdj = Indicators.kdj(mHighs, mLows, mCloses, 9, 3, 3);
+        mCci = Indicators.cci(mHighs, mLows, mCloses, 14);
+        mDmi = Indicators.dmi(mHighs, mLows, mCloses, 14);
+        mObv = Indicators.obv(mCloses, mVolumes);
+    }
+
+    /** 按 2 倍分辨率导出当前图表，未测量好返回 null */
+    public Bitmap exportBitmap() {
+        if (getWidth() <= 0 || getHeight() <= 0) return null;
+        Bitmap bitmap = Bitmap.createBitmap(getWidth() * 2, getHeight() * 2, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(bitmap);
+        canvas.scale(2f, 2f);
+        draw(canvas);
+        return bitmap;
+    }
+
+    /** 滤掉无时间戳、四价非有限或全为 0 的行 */
     private static List<Quote> sanitize(List<Quote> quotes) {
         List<Quote> out = new ArrayList<>();
         if (quotes == null) return out;
@@ -334,7 +495,11 @@ public class KLineView extends View {
             if (q == null || q.time == null) continue;
             if (!isFinite(q.open) || !isFinite(q.high) || !isFinite(q.low) || !isFinite(q.close)) continue;
             if (q.open == 0f && q.high == 0f && q.low == 0f && q.close == 0f) continue;
-            out.add(q);
+            float volume = isFinite(q.volume) && q.volume >= 0f ? q.volume : 0f;
+            float amount = isFinite(q.amount) && q.amount >= 0f ? q.amount : 0f;
+            if (volume == q.volume && amount == q.amount) out.add(q);
+            else out.add(new Quote(q.time, q.open, q.high, q.low, q.close,
+                    volume, amount, q.turnoverRate));
         }
         return out;
     }
@@ -351,6 +516,14 @@ public class KLineView extends View {
         return PANEL_NAMES[mPanelMode];
     }
 
+    /** 数据不够时用到的指标回退到成交量，避免整屏 NaN */
+    private int effectivePanelMode() {
+        if (mPanelMode == PANEL_RSI && mData.size() <= 14) return PANEL_VOLUME;
+        if (mPanelMode == PANEL_CCI && mData.size() <= 14) return PANEL_VOLUME;
+        if (mPanelMode == PANEL_DMI && mData.size() <= 28) return PANEL_VOLUME;
+        return mPanelMode;
+    }
+
     /** 换数据源时清掉手动选择，重新按该源的默认副图显示 */
     public void resetPanelChoice() {
         mPanelLocked = -1;
@@ -361,7 +534,6 @@ public class KLineView extends View {
     public String getPanelName() {
         return PANEL_NAMES[mPanelMode];
     }
-
     // ===== 布局 =====
     @Override
     protected void onDetachedFromWindow() {
@@ -372,6 +544,8 @@ public class KLineView extends View {
     @Override
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
+        mDensity = getResources().getDisplayMetrics().density;
+        mScaledDensity = getResources().getDisplayMetrics().scaledDensity;
         computeLayout();
         computeVisible();
         clampStart();
@@ -382,11 +556,26 @@ public class KLineView extends View {
         float h = getHeight();
         if (w <= 0 || h <= 0) return;
         float padL = dp(4);
-        float padR = dp(56);          // 右侧价格轴
+        float padR = dp(44);
+        if (!mData.isEmpty()) {
+            float lo = Float.MAX_VALUE;
+            float hi = -Float.MAX_VALUE;
+            for (Quote q : mData) {
+                lo = Math.min(lo, Math.min(q.low, q.close));
+                hi = Math.max(hi, Math.max(q.high, q.close));
+            }
+            if (lo != Float.MAX_VALUE) {
+                mTextPaint.setTextSize(sp(9));
+                String probe = fmt(hi);
+                String lowProbe = fmt(lo);
+                if (lowProbe.length() > probe.length()) probe = lowProbe;
+                padR = Math.max(dp(40), Math.min(dp(64), mTextPaint.measureText(probe) + dp(8)));
+            }
+        }
         float padB = dp(4);
         float gap = dp(6);
-        mHeaderHeight = dp(40);
         // 系统字体放大时 sp(9) 标签高度增加，时间轴随之增高，以免文字贴底被裁切
+        mHeaderHeight = dp(40);
         float axisH = Math.max(dp(18), sp(14));
         mAxisHeight = axisH;
         float top = mHeaderHeight;
@@ -397,8 +586,8 @@ public class KLineView extends View {
             mAxisTop = mMainRect.bottom;
             return;
         }
-        float mainH = Math.max(dp(70), rest * 0.70f);
-        float panelH = Math.max(dp(34), Math.min(mainH * 0.34f, rest - mainH));
+        float mainH = Math.max(dp(70), rest * 0.75f);
+        float panelH = Math.max(dp(34), rest - mainH);
         if (mainH + panelH > rest) mainH = rest - panelH;
         mMainRect.set(padL, top, w - padR, top + mainH);
         mPanelRect.set(padL, top + mainH + gap, w - padR, top + mainH + gap + panelH);
@@ -408,22 +597,27 @@ public class KLineView extends View {
     private void computeVisible() {
         float width = Math.max(0f, mMainRect.width());
         int count = mData.size();
-        int visible = mSlot <= 0 ? count : (int) Math.floor(width / mSlot);
+        float slot = Math.max(mSlot, 1f);
+        float delta = Math.max(0f, -mScrollOffsetX / slot);   // 首根被左边缘切掉的比例，0~1
+        int visible = mSlot <= 0 ? count
+                : (int) Math.floor(delta + width / slot - 0.5f) + 1;
         visible = Math.min(count, Math.max(5, visible));
         mVisible = visible;
         if (mPendingTail) {
             mStart = Math.max(0, count - visible);
+            mScrollOffsetX = 0f;
             mPendingTail = false;
         }
     }
 
     private void clampStart() {
         int maxStart = Math.max(0, mData.size() - mVisible);
-        if (mStart < 0) mStart = 0;
-        if (mStart > maxStart) mStart = maxStart;
+        int clamped = Math.max(0, Math.min(mStart, maxStart));
+        if (clamped != mStart) mScrollOffsetX = 0f;
+        mStart = clamped;
     }
 
-    /** 缩放下限：蜡烛 2dp（再小看不清影线）；分时放宽到 1dp 并允许整日缩进同屏，兜底 0.5dp */
+    /** 缩放下限：蜡烛 2dp，分时允许整日缩进同屏 */
     private float minSlot() {
         if (!mLineMode) return dp(2);
         float fitAll = mData.isEmpty() ? dp(1) : mMainRect.width() / mData.size();
@@ -431,6 +625,11 @@ public class KLineView extends View {
     }
 
     // ===== 绘制 =====
+    /** 标记随 K 线槽宽缩放：缩小时收紧、放大时放大，限制在可读范围内 */
+    private float markScale() {
+        return clamp(mSlot / dp(DEFAULT_SLOT_DP), 0.5f, 1.6f);
+    }
+
     @Override
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
@@ -443,13 +642,19 @@ public class KLineView extends View {
             drawEmpty(canvas);
             return;
         }
+        ensureIndicatorCache();
         float[] range = visibleRange();
         updateDecimals(range[0], range[1]);
         drawGrid(canvas, range);
+        canvas.save();
+        canvas.clipRect(mMainRect);
+        drawBoll(canvas, range);
         drawCandles(canvas, range);
         drawMovingAverages(canvas, range);
-        drawLastPrice(canvas, range);
+        drawMainLegends(canvas);
         drawMarks(canvas, range);
+        canvas.restore();
+        drawLastPrice(canvas, range);
         drawPanel(canvas);
         drawTimeAxis(canvas);
         drawSelection(canvas, range);
@@ -458,21 +663,20 @@ public class KLineView extends View {
 
     private void drawHeader(Canvas canvas) {
         float left = dp(10);
-        float right = getWidth() - dp(10);
         // 总市值挂在代码行：它是「这只票有多大」的口径，K 线本身没有这个字段，
         // 只有 A股 / 港股那类标的拿得到（见 Snapshot），拿不到就不占位
+        float right = getWidth() - dp(10);
         String cap = mSnapshot != null && mSnapshot.totalCap > 0d
-                ? "  市值 " + Snapshot.cap(mSnapshot.totalCap) : "";
         // 第一行：标的名称（股票名 / 商品中文名）；没解析到名称时第一行就用代码行
+                ? "  市值 " + Snapshot.cap(mSnapshot.totalCap) : "";
         String label = mName.isEmpty() ? mTitle + cap : mName;
         mTextPaint.setColor(mText);
         mTextPaint.setTextSize(sp(15));
-        mTextPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        mTextPaint.setTypeface(BOLD_TYPEFACE);
         mTextPaint.setTextAlign(Paint.Align.LEFT);
         canvas.drawText(fit(label, right - left), left, sp(17), mTextPaint);
-        mTextPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.NORMAL));
-
-        // 第二行：代码 / 周期 + 总市值（有名称时才另起一行，避免重复）+ 可见区间涨跌幅 + 最新价与涨跌
+        mTextPaint.setTypeface(NORMAL_TYPEFACE);
+        // 第二行：代码/周期 + 市值 + 区间涨跌 + 最新价
         mTextPaint.setTextSize(sp(11));
         mTextPaint.setTextAlign(Paint.Align.LEFT);
         String code = mName.isEmpty() ? "" : mTitle + cap;
@@ -483,8 +687,8 @@ public class KLineView extends View {
             String price = String.format(Locale.US, "%s  %+.2f%%", fmt(last.close), percent);
             float priceWidth = mTextPaint.measureText(price);
             if (!code.isEmpty()) {
-                mTextPaint.setColor(mTextDim);
                 // 右侧价格为右对齐，代码行仅使用其左侧空间，避免与市值重叠
+                mTextPaint.setColor(mTextDim);
                 String fitted = fit(code, right - left - priceWidth - dp(8));
                 canvas.drawText(fitted, left, sp(32), mTextPaint);
                 drawRangeChange(canvas, left + mTextPaint.measureText(fitted) + dp(8),
@@ -507,8 +711,14 @@ public class KLineView extends View {
      */
     private void drawRangeChange(Canvas canvas, float x, float limitRight, float y) {
         if (mData.size() < 2 || mVisible <= 0 || x >= limitRight) return;
-        int start = Math.min(Math.max(0, mStart), mData.size() - 1);
-        int end = Math.min(mData.size() - 1, start + mVisible - 1);
+        int start = indexOfX(mMainRect.left);
+        int end = indexOfX(mMainRect.right);
+        if (start < 0 || end < 0) return;
+        if (end < start) {
+            int swap = start;
+            start = end;
+            end = swap;
+        }
         if (end <= start) return;
         float pct = mData.get(end).changePercent(mData.get(start).close);
         String text = String.format(Locale.US, "区间 %+.2f%%", pct);
@@ -517,7 +727,7 @@ public class KLineView extends View {
         canvas.drawText(text, x, y, mTextPaint);
     }
 
-    /** 把该行截到 availPx 之内，截了就在末尾补个省略号：加长过的名称不能撞到右边的价 */
+    /** 超宽时截断并补省略号 */
     private String fit(String text, float availPx) {
         if (text.isEmpty() || availPx <= 0f) return "";
         if (mTextPaint.measureText(text) <= availPx) return text;
@@ -537,7 +747,7 @@ public class KLineView extends View {
         canvas.drawText("暂无行情数据", getWidth() / 2f, getHeight() / 2f, mTextPaint);
     }
 
-    /** 视窗 [最低, 最高]，量程带迟滞：扩立刻扩、收窄幅度在死区内不动，防刷新抖动 */
+    /** 视窗 [最低, 最高]：对称留白 + 收窄迟滞 */
     private float[] visibleRange() {
         float min = Float.MAX_VALUE;
         float max = -Float.MAX_VALUE;
@@ -547,11 +757,13 @@ public class KLineView extends View {
             if (q.high > max) max = q.high;
         }
         if (min == Float.MAX_VALUE) {
-            mRange = null;
-            return new float[]{0f, 1f};
+            if (mRange == null) mRange = new float[2];
+            mRange[0] = 0f;
+            mRange[1] = 1f;
+            return mRange;
         }
-        if (mLineMode) {
             // 分时图要保证昨收这条基准线落在可视范围内，否则它会被画到框外
+        if (mLineMode) {
             float base = prevClose();
             if (base > 0f) {
                 min = Math.min(min, base);
@@ -565,13 +777,24 @@ public class KLineView extends View {
         if (mRange != null) {
             float cLo = mRange[0];
             float cHi = mRange[1];
-            float span = Math.max(1e-6f, cHi - cLo);
             // 量程迟滞（双向）：新极值落在旧量程内一个死区内就不动，避免每个 Tick 整幅图上下抖
-            float dead = span * RANGE_DEAD_BAND;
-            if (Math.abs(lo - cLo) < dead) lo = cLo;
-            if (Math.abs(hi - cHi) < dead) hi = cHi;
+            float oldSpan = Math.max(1e-6f, cHi - cLo);
+            float oldCenter = (cLo + cHi) * 0.5f;
+            float wantSpan = hi - lo;
+            float wantCenter = (lo + hi) * 0.5f;
+            float centerDelta = Math.abs(wantCenter - oldCenter);
+            float span = centerDelta > oldSpan * RANGE_DEAD_BAND
+                    ? wantSpan
+                    : Math.max(wantSpan, oldSpan * (1f - RANGE_DEAD_BAND));
+            float slack = (span - wantSpan) * 0.5f;
+            float centerDead = Math.min(slack, oldSpan * RANGE_DEAD_BAND * 0.5f);
+            float center = centerDelta < centerDead ? oldCenter : wantCenter;
+            lo = center - span * 0.5f;
+            hi = center + span * 0.5f;
         }
-        mRange = new float[]{lo, hi};
+        if (mRange == null) mRange = new float[2];
+        mRange[0] = lo;
+        mRange[1] = hi;
         return mRange;
     }
 
@@ -582,8 +805,8 @@ public class KLineView extends View {
         mLinePaint.setPathEffect(null);
         if (!mPanelRect.isEmpty()) {
             canvas.drawLine(mMainRect.left, mMainRect.bottom, mMainRect.right, mMainRect.bottom, mLinePaint);
-        }
         // 5 条水平线 + 右侧价格刻度
+        }
         mTextPaint.setColor(mTextDim);
         mTextPaint.setTextSize(sp(9));
         mTextPaint.setTextAlign(Paint.Align.LEFT);
@@ -591,38 +814,41 @@ public class KLineView extends View {
             float y = mMainRect.top + mMainRect.height() * i / 4f;
             drawDashedLine(canvas, mMainRect.left, y, mMainRect.right, y, mGrid);
             canvas.drawText(fmt(priceAt(y, range)), mMainRect.right + dp(4), y + sp(3), mTextPaint);
-        }
         // 垂直网格线：与时间轴刻度同位（参考 PhoneStock 的经线），首条贴左边框不画
+        }
         int step = Math.max(1, mVisible / 6);
-        int end = Math.min(mData.size(), mStart + mVisible);
+        int first = indexOfX(mMainRect.left);
+        int last = indexOfX(mMainRect.right);
         float gridBottom = mPanelRect.isEmpty() ? mMainRect.bottom : mPanelRect.bottom;
-        for (int i = mStart + step; i < end; i += step) {
+        canvas.save();
+        canvas.clipRect(mMainRect.left, mMainRect.top, mMainRect.right, gridBottom);
+        for (int i = first + step; i <= last; i += step) {
             float x = xOf(i);
             drawDashedLine(canvas, x, mMainRect.top, x, gridBottom, mGrid);
         }
+        canvas.restore();
     }
 
+        // 四价同值时画折线，蜡烛会是一串断横杠
     private void drawCandles(Canvas canvas, float[] range) {
-        // 四价同值的序列（美元指数日线由汇率反算，没有真实 OHLC）画蜡烛只会得到一串断开的横杠，
-        // 看起来就是「不连续」，改画折线才读得出走势
         if (mLineMode || !hasIntradayRange()) {
             drawTrendLine(canvas, range);
             return;
-        }
         // 与脚本一致：K线越密实体越宽，避免密集处连成整片
+        }
         float body = mVisible <= 240 ? 0.62f : (mVisible <= 600 ? 0.76f : 0.9f);
         float halfWidth = Math.max(0.6f, mSlot * body / 2f);
         mPaint.setStyle(Paint.Style.FILL);
         for (int i = mStart; i < mStart + mVisible && i < mData.size(); i++) {
             Quote q = mData.get(i);
             int color = q.isUp() ? mUp : mDown;
-            float cx = xOf(i);
             // 影线
+            float cx = xOf(i);
             mLinePaint.setColor(color);
             mLinePaint.setStrokeWidth(Math.max(1f, halfWidth * 0.28f));
             mLinePaint.setPathEffect(null);
-            canvas.drawLine(cx, yOf(q.high, range), cx, yOf(q.low, range), mLinePaint);
             // 实体
+            canvas.drawLine(cx, yOf(q.high, range), cx, yOf(q.low, range), mLinePaint);
             float top = yOf(Math.max(q.open, q.close), range);
             float bottom = yOf(Math.min(q.open, q.close), range);
             mPaint.setColor(color);
@@ -639,14 +865,14 @@ public class KLineView extends View {
         return false;
     }
 
-    /** 折线（分时）模式：收盘价平滑曲线 + 半透明面积 + 末端最新价；插值用单调三次（不过冲） */
+    /** 分时曲线 + 面积；点密时直连 */
     private void drawTrendLine(Canvas canvas, float[] range) {
         int first = Math.max(0, mStart);
         int last = Math.min(mData.size() - 1, mStart + mVisible - 1);
         int n = last - first + 1;
-        if (n < 1) return;
         // 只有一笔最新价（美元指数分时源挂掉、只剩实时快照时就是这样）：画一条水平线，
         // 别让绘图区空着——空的折线区会被当成「加载失败」
+        if (n < 1) return;
         if (n == 1) {
             float y = yOf(mData.get(first).close, range);
             mLinePaint.setStyle(Paint.Style.STROKE);
@@ -666,34 +892,18 @@ public class KLineView extends View {
             xs[i] = xOf(first + i);
             ys[i] = yOf(mData.get(first + i).close, range);
         }
-        float[] tangents = ChartMath.monotoneTangents(xs, ys, n);
+        boolean dense = n > 2 && (xs[1] - xs[0]) < dp(1.5f);
+        float[] tangents = dense ? null : ChartMath.monotoneTangents(xs, ys, n);
 
-        Path line = new Path();
-        Path area = new Path();
-        float baseY = mMainRect.bottom;
-        line.moveTo(xs[0], ys[0]);
-        area.moveTo(xs[0], baseY);
-        area.lineTo(xs[0], ys[0]);
-        for (int i = 0; i < n - 1; i++) {
-            float dx = xs[i + 1] - xs[i];
-            float c1x = xs[i] + dx / 3f;
-            float c1y = ys[i] + tangents[i] * dx / 3f;
-            float c2x = xs[i + 1] - dx / 3f;
-            float c2y = ys[i + 1] - tangents[i + 1] * dx / 3f;
-            line.cubicTo(c1x, c1y, c2x, c2y, xs[i + 1], ys[i + 1]);
-            area.cubicTo(c1x, c1y, c2x, c2y, xs[i + 1], ys[i + 1]);
-        }
-        area.lineTo(xs[n - 1], baseY);
-        area.close();
         mPaint.setStyle(Paint.Style.FILL);
         mPaint.setColor(mTrendFill);
-        canvas.drawPath(area, mPaint);
+        canvas.drawPath(buildCurvePath(xs, ys, tangents, dense, mMainRect.bottom), mPaint);
 
         mLinePaint.setStyle(Paint.Style.STROKE);
         mLinePaint.setStrokeWidth(dp(1.4f));
         mLinePaint.setPathEffect(null);
         mLinePaint.setColor(mTrend);
-        canvas.drawPath(line, mLinePaint);
+        canvas.drawPath(buildCurvePath(xs, ys, tangents, dense, -1f), mLinePaint);
 
         mPaint.setColor(mTrend);
         canvas.drawCircle(xs[n - 1], ys[n - 1], dp(2.2f), mPaint);
@@ -701,31 +911,51 @@ public class KLineView extends View {
         drawPrevCloseAxis(canvas, range);
     }
 
-    /** 分时均价线（当日累计均价，平均持仓成本）；仅在真分时（有昨收）时画，日线降级折线不画 */
+    /** 分时曲线路径：baseY >= 0 时闭合成面积 */
+    private Path buildCurvePath(float[] xs, float[] ys, float[] tangents, boolean dense, float baseY) {
+        Path path = new Path();
+        int n = xs.length;
+        if (baseY >= 0f) {
+            path.moveTo(xs[0], baseY);
+            path.lineTo(xs[0], ys[0]);
+        } else {
+            path.moveTo(xs[0], ys[0]);
+        }
+        for (int i = 0; i < n - 1; i++) {
+            if (dense) {
+                path.lineTo(xs[i + 1], ys[i + 1]);
+                continue;
+            }
+            float dx = xs[i + 1] - xs[i];
+            float c1x = xs[i] + dx / 3f;
+            float c1y = ys[i] + tangents[i] * dx / 3f;
+            float c2x = xs[i + 1] - dx / 3f;
+            float c2y = ys[i + 1] - tangents[i + 1] * dx / 3f;
+            path.cubicTo(c1x, c1y, c2x, c2y, xs[i + 1], ys[i + 1]);
+        }
+        if (baseY >= 0f) {
+            path.lineTo(xs[n - 1], baseY);
+            path.close();
+        }
+        return path;
+    }
+
+    /** 分时均价线：从当日首根累计均价，平移后读数仍正确；仅在真分时（有昨收）时画 */
     private void drawAverageLine(Canvas canvas, float[] range, int first, int n, float[] xs) {
         if (mPrevClose <= 0f) return;
+        float[] ys = new float[n];
+        for (int i = 0; i < n; i++) {
+            int index = first + i;
+            ys[i] = yOf(mClosePrefix[index + 1] / (index + 1), range);
+        }
+        boolean dense = n > 2 && (xs[1] - xs[0]) < dp(1.5f);
+        float[] tangents = dense ? null : ChartMath.monotoneTangents(xs, ys, n);
         mLinePaint.setStyle(Paint.Style.STROKE);
         mLinePaint.setStrokeWidth(dp(1));
         mLinePaint.setPathEffect(null);
         mLinePaint.setColor(mAvg);
-        float sum = 0f;
-        float lastX = 0f, lastY = 0f;
-        boolean hasLast = false;
-        for (int i = 0; i < n; i++) {
-            sum += mData.get(first + i).close;
-            float value = sum / (i + 1);
-            float y = yOf(value, range);
-            if (hasLast) canvas.drawLine(lastX, lastY, xs[i], y, mLinePaint);
-            lastX = xs[i];
-            lastY = y;
-            hasLast = true;
-        }
         // 图例跟 MA 一行排：均价值画在最后
-        mTextPaint.setColor(mAvg);
-        mTextPaint.setTextSize(sp(9));
-        mTextPaint.setTextAlign(Paint.Align.LEFT);
-        canvas.drawText("均价 " + fmt(sum / n), mMainRect.left + MA_WINDOWS.length * dp(72) + dp(2),
-                mMainRect.top + sp(10), mTextPaint);
+        canvas.drawPath(buildCurvePath(xs, ys, tangents, dense, -1f), mLinePaint);
     }
 
     /** 分时骨架：昨收基准虚线 + 区内上/中/下三档百分比刻度 */
@@ -751,7 +981,7 @@ public class KLineView extends View {
         return String.format(Locale.US, "%+.2f%%", (price - base) / base * 100f);
     }
 
-    /** 昨收：优先用外部给的；否则回溯到前一天最后一根取收盘（即「今天从哪儿起步」的价格） */
+    /** 昨收：优先外部值，否则回溯前一根收盘 */
     private float prevClose() {
         if (mPrevClose > 0f) return mPrevClose;
         if (mData.isEmpty()) return 0f;
@@ -762,10 +992,88 @@ public class KLineView extends View {
         return i > 0 ? mData.get(i - 1).close : mData.get(i).open;
     }
 
-    private void drawMovingAverages(Canvas canvas, float[] range) {
-        float[] closes = Indicators.closes(mData);
+    /** 布林带：勾选的轨道画在蜡烛下方，并裁剪在主图区域内 */
+    private void drawBoll(Canvas canvas, float[] range) {
+        if (mData.size() < 20 || mBoll == null) return;
+        canvas.save();
+        canvas.clipRect(mMainRect);
+        if ((mEnabledMarks & (1 << OVERLAY_BOLL_UPPER)) != 0) {
+            drawBollLine(canvas, mBoll.upper, range, mBollUpper);
+        }
+        if ((mEnabledMarks & (1 << OVERLAY_BOLL_LOWER)) != 0) {
+            drawBollLine(canvas, mBoll.lower, range, mBollLower);
+        }
+        canvas.restore();
+    }
+
+    /** 主图图例：MA 与勾选的 BOLL 轨道同一行，按实际文字宽度紧凑排列 */
+    private void drawMainLegends(Canvas canvas) {
+        if (mData.isEmpty()) return;
+        int last = mData.size() - 1;
+        float x = mMainRect.left + dp(2);
+        float y = mMainRect.top + sp(10);
+        float gap = dp(6);
+        mTextPaint.setTextSize(mMainRect.width() < dp(420) ? sp(8) : sp(9));
+        mTextPaint.setTextAlign(Paint.Align.LEFT);
+
         for (int m = 0; m < MA_WINDOWS.length; m++) {
-            float[] ma = Indicators.sma(closes, MA_WINDOWS[m]);
+            float[] ma = m == 0 ? mMa5 : (m == 1 ? mMa10 : mMa20);
+            float value = ma[last];
+            String text = "MA" + MA_WINDOWS[m] + " " + (Float.isNaN(value) ? "-" : fmt(value));
+            if (!drawLegendItem(canvas, text, mMaColors[m], x, y)) break;
+            x += mTextPaint.measureText(text) + gap;
+        }
+
+        if (mData.size() < 20 || mBoll == null) return;
+        int[] bits = {1 << OVERLAY_BOLL_UPPER, 1 << OVERLAY_BOLL_LOWER};
+        String[] names = {"B上", "B下"};
+        float[] values = {mBoll.upper[last], mBoll.lower[last]};
+        int[] colors = {mBollUpper, mBollLower};
+        for (int i = 0; i < bits.length; i++) {
+            if ((mEnabledMarks & bits[i]) == 0) continue;
+            String text = names[i] + " " + (Float.isNaN(values[i]) ? "-" : fmt(values[i]));
+            if (!drawLegendItem(canvas, text, colors[i], x, y)) break;
+            x += mTextPaint.measureText(text) + gap;
+        }
+
+        if (mLineMode && mPrevClose > 0f) {
+            drawLegendItem(canvas, "均价 " + fmt(mCloseSum / mCloses.length), mAvg, x, y);
+        }
+    }
+
+    /** 画一条图例文字；放不下返回 false，让后续项自动让位 */
+    private boolean drawLegendItem(Canvas canvas, String text, int color, float x, float y) {
+        if (x + mTextPaint.measureText(text) > mMainRect.right - dp(2)) return false;
+        mTextPaint.setColor(color);
+        canvas.drawText(text, x, y, mTextPaint);
+        return true;
+    }
+
+    private void drawBollLine(Canvas canvas, float[] values, float[] range, int color) {
+        mLinePaint.setColor(color);
+        mLinePaint.setStrokeWidth(dp(1));
+        mLinePaint.setPathEffect(null);
+        boolean first = true;
+        float lastX = 0f;
+        float lastY = 0f;
+        for (int i = mStart; i < mStart + mVisible && i < mData.size(); i++) {
+            float value = values[i];
+            if (Float.isNaN(value)) {
+                first = true;
+                continue;
+            }
+            float x = xOf(i);
+            float y = yOf(value, range);
+            if (!first) canvas.drawLine(lastX, lastY, x, y, mLinePaint);
+            lastX = x;
+            lastY = y;
+            first = false;
+        }
+    }
+
+    private void drawMovingAverages(Canvas canvas, float[] range) {
+        for (int m = 0; m < MA_WINDOWS.length; m++) {
+            float[] ma = m == 0 ? mMa5 : (m == 1 ? mMa10 : mMa20);
             mLinePaint.setColor(mMaColors[m]);
             mLinePaint.setStrokeWidth(dp(1));
             mLinePaint.setPathEffect(null);
@@ -781,15 +1089,7 @@ public class KLineView extends View {
                 lastX = x;
                 lastY = y;
                 hasLast = true;
-            }
             // 图例：MA5/10/20 最新值
-            if (!mData.isEmpty()) {
-                float lastValue = ma[mData.size() - 1];
-                mTextPaint.setColor(mMaColors[m]);
-                mTextPaint.setTextSize(sp(9));
-                mTextPaint.setTextAlign(Paint.Align.LEFT);
-                canvas.drawText("MA" + MA_WINDOWS[m] + " " + (Float.isNaN(lastValue) ? "-" : fmt(lastValue)),
-                        mMainRect.left + m * dp(72) + dp(2), mMainRect.top + sp(10), mTextPaint);
             }
         }
     }
@@ -801,8 +1101,8 @@ public class KLineView extends View {
         if (y < mMainRect.top || y > mMainRect.bottom) return;
         float base = mData.size() > 1 ? mData.get(mData.size() - 2).close : last.open;
         int color = changeColor(last.changePercent(base));
-        drawDashedLine(canvas, mMainRect.left, y, mMainRect.right, y, color);
         // 最新价签统一钉在右侧价格轴上：分时不再跟着曲线末端浮动，蜡烛/分时口径一致
+        drawDashedLine(canvas, mMainRect.left, y, mMainRect.right, y, color);
         float tagLeft = mMainRect.right + dp(2);
         float tagRight = getWidth() - dp(2);
         String text = fmt(last.close);
@@ -816,21 +1116,28 @@ public class KLineView extends View {
                 tagLeft + dp(2), y + sp(3), mTextPaint);
     }
 
-    /**
-     * 多空标记：多头画在 K 线下方（箭头朝上）、空头画在上方（箭头朝下），
-     * 同一根命中多个时按 MK_* 顺序往远离 K 线的方向错开一行。
-     */
+    /** 多空标记：多头在下、空头在上；重叠文字按 MK_* 顺序向右错开 */
     private void drawMarks(Canvas canvas, float[] range) {
-        if (mMarks == null || !mShowSignals) return;
-        mTextPaint.setTextSize(sp(9));
-        mTextPaint.setTextAlign(Paint.Align.CENTER);
-        mTextPaint.setTypeface(Typeface.DEFAULT_BOLD);
-        float step = sp(17);
         // 折线模式画的是收盘价曲线（含四价同值退化的情况），标记必须锚在曲线上；
         // 蜡烛模式才锚在影线 low/high 外侧，否则看起来像「不在线上」。
+        if (mMarks == null || mEnabledMarks == 0) return;
+        float scale = markScale();
+        mTextPaint.setTextSize(sp(9f * scale));
+        mTextPaint.setTextAlign(Paint.Align.LEFT);
+        mTextPaint.setTypeface(BOLD_TYPEFACE);
+        for (int k = 0; k < MarkEngine.MK_COUNT; k++) {
+            mMarkTextWidths[k] = mTextPaint.measureText(MarkEngine.MK_TEXT[k]);
+        }
+        float step = sp(15f * scale);
+        float gapX = sp(18f * scale);   // 双字标签的横向避让也跟着缩放收紧
+        float minY = mMainRect.top + sp(2f * scale);
+        float maxY = mMainRect.bottom - sp(2f * scale);
+        List<float[]> bullPlaced = new ArrayList<>();
+        List<float[]> bearPlaced = new ArrayList<>();
+        List<float[]> textPlaced = new ArrayList<>();   // {left, right, baseline}
         boolean curveMode = mLineMode || !hasIntradayRange();
         for (int i = mStart; i < mStart + mVisible && i < mData.size(); i++) {
-            int bits = mMarks[i];
+            int bits = mMarks[i] & mEnabledMarks;
             if (bits == 0) continue;
             Quote q = mData.get(i);
             float cx = xOf(i);
@@ -839,79 +1146,256 @@ public class KLineView extends View {
                 if ((bits & (1 << k)) == 0) continue;
                 boolean bull = MarkEngine.MK_BULL[k];
                 float anchorY = yOf(curveMode ? q.close : (bull ? q.low : q.high), range);
-                float gap = sp(curveMode ? 6f : 14f);
-                float y = bull
-                        ? Math.min(anchorY + gap + bullSlot * step, mMainRect.bottom - sp(2))
-                        : Math.max(anchorY - gap - bearSlot * step, mMainRect.top + sp(2));
-                drawMarkGlyph(canvas, cx, anchorY, y, bull, MarkEngine.MK_TEXT[k], markColor(k), curveMode);
+                float gap = sp((curveMode ? 4f : 10f) * scale);
+                float desired = bull
+                        ? anchorY + gap + bullSlot * step
+                        : anchorY - gap - bearSlot * step;
+                List<float[]> placed = bull ? bullPlaced : bearPlaced;
+                float keepOut = sp((curveMode ? 2.5f : 4f) * scale);
+                float markMinY = bull ? Math.min(anchorY + keepOut, maxY) : minY;
+                float markMaxY = bull ? maxY : Math.max(anchorY - keepOut, minY);
+                float y = resolveMarkY(desired, cx, bull, placed, gapX, step,
+                        markMinY, markMaxY);
+                int color = markColor(k);
+                if (k == MarkEngine.MK_NINE_BUY || k == MarkEngine.MK_NINE_SELL) {
+                    drawNineBarDots(canvas, i, bull, range, color, scale);
+                }
+                float textWidth = mMarkTextWidths[k];
+                float naturalBaseline = bull ? y + sp(9.5f * scale) : y - sp(2.5f * scale);
+                float textBaseline = naturalBaseline;
+                float baseTextX = cx - textWidth / 2f;
+                float textX = baseTextX;
+                if (textBlocked(baseTextX, baseTextX + textWidth, naturalBaseline,
+                        cx, y, bull, textPlaced, bullPlaced, bearPlaced, scale)) {
+                    textBaseline = y + sp(3f * scale);
+                    float shift = textWidth + sp(2f * scale);
+                    for (int stepIndex = 1; stepIndex <= 4; stepIndex++) {
+                        float candidate = baseTextX + shift * stepIndex;
+                        if (candidate + textWidth > mMainRect.right - sp(2f * scale)) break;
+                        if (!textBlocked(candidate, candidate + textWidth, textBaseline,
+                                cx, y, bull, textPlaced, bullPlaced, bearPlaced, scale)) {
+                            textX = candidate;
+                            break;
+                        }
+                    }
+                    if (textX == baseTextX) {
+                        float clamped = mMainRect.right - sp(2f * scale) - textWidth;
+                        if (clamped > textX) textX = clamped;
+                    }
+                }
+                textPlaced.add(new float[]{textX, textX + textWidth, textBaseline});
+                pruneTexts(textPlaced, cx - gapX);
+                drawMarkGlyph(canvas, cx, textX, anchorY, y, textBaseline,
+                        bull, k, color, curveMode, scale);
+                placed.add(new float[]{cx, y});
+                pruneMarks(placed, cx - gapX);
                 if (bull) bullSlot++; else bearSlot++;
             }
         }
-        mTextPaint.setTypeface(Typeface.DEFAULT);
+        mTextPaint.setTypeface(NORMAL_TYPEFACE);
     }
 
-    private int markColor(int kind) {
+    /** 为标记找一个不跟同侧邻近标记重叠的纵坐标：先按偏好方向逐行错开，再试反方向 */
+    private float resolveMarkY(float desired, float cx, boolean bull, List<float[]> placed,
+                               float gapX, float step, float minY, float maxY) {
+        for (int n = 0; n <= 6; n++) {
+            if (n == 0) {
+                float y = clampMarkY(desired, minY, maxY);
+                if (!markCollides(cx, y, placed, gapX, step)) return y;
+                continue;
+            }
+            float delta = n * step;
+            float preferred = bull ? desired + delta : desired - delta;
+            float opposite = bull ? desired - delta : desired + delta;
+            float y1 = clampMarkY(preferred, minY, maxY);
+            if (!markCollides(cx, y1, placed, gapX, step)) return y1;
+            float y2 = clampMarkY(opposite, minY, maxY);
+            if (Math.abs(y2 - y1) >= 0.01f && !markCollides(cx, y2, placed, gapX, step)) return y2;
+        }
+        return clampMarkY(desired, minY, maxY);
+    }
+
+    private float clampMarkY(float y, float minY, float maxY) {
+        return Math.max(minY, Math.min(y, maxY));
+    }
+
+    private boolean markCollides(float cx, float y, List<float[]> placed, float gapX, float minDy) {
+        for (float[] p : placed) {
+            if (Math.abs(p[0] - cx) >= gapX) continue;
+            if (Math.abs(y - p[1]) < minDy) return true;
+        }
+        return false;
+    }
+
+    /** 文字占位碰撞：同一行附近有任何横向重叠都算冲突 */
+    private boolean textCollides(float left, float right, float baseline, List<float[]> placed,
+                                 float scale) {
+        for (float[] p : placed) {
+            if (Math.abs(baseline - p[2]) >= sp(11f * scale)) continue;
+            if (left < p[1] && right > p[0]) return true;
+        }
+        return false;
+    }
+
+    /** 文字压到任一标记小三角也算重叠（三角尺寸与绘制保持一致） */
+    private boolean textHitsTriangle(float left, float right, float baseline,
+                                     float cx, float triY, boolean bull, float scale) {
+        float top = baseline - sp(9f * scale);
+        float bottom = baseline + sp(2f * scale);
+        float triH = sp(4.5f * scale);
+        float triHalf = sp(3f * scale);
+        float triTop = bull ? triY - triH : triY;
+        float triBottom = bull ? triY : triY + triH;
+        return left < cx + triHalf && right > cx - triHalf
+                && top < triBottom && bottom > triTop;
+    }
+
+    /** 文字与文字、文字与任一三角都冲突检测 */
+    private boolean textBlocked(float left, float right, float baseline,
+                                float cx, float triY, boolean bull,
+                                List<float[]> textPlaced,
+                                List<float[]> bullPlaced, List<float[]> bearPlaced,
+                                float scale) {
+        if (textCollides(left, right, baseline, textPlaced, scale)) return true;
+        if (textHitsTriangle(left, right, baseline, cx, triY, bull, scale)) return true;
+        for (float[] p : bullPlaced) {
+            if (textHitsTriangle(left, right, baseline, p[0], p[1], true, scale)) return true;
+        }
+        for (float[] p : bearPlaced) {
+            if (textHitsTriangle(left, right, baseline, p[0], p[1], false, scale)) return true;
+        }
+        return false;
+    }
+
+    private void pruneMarks(List<float[]> placed, float minX) {
+        while (!placed.isEmpty() && placed.get(0)[0] < minX) placed.remove(0);
+    }
+
+    /** 文字占位也要按 x 裁剪，密集分时下避免每帧对所有历史文字做全量碰撞检测 */
+    private void pruneTexts(List<float[]> placed, float minX) {
+        while (!placed.isEmpty() && placed.get(0)[1] < minX) placed.remove(0);
+    }
+
+    /** 红/绿各按指标做小幅色相偏移：暖色系=看涨、冷色系=看跌，同色系内再分指标 */
+    private static final float[] MARK_HUE_OFFSETS = {0f, 14f, -14f, 28f, -28f, 42f, -42f, 56f};
+
+    /** 0 九转 / 1 RSI / 2 MACD / 3 KDJ / 4 均线 / 5 布林 / 6 CCI / 7 放量 */
+    public static int indicatorGroup(int kind) {
         switch (kind) {
             case MarkEngine.MK_NINE_BUY:
-                return mDown;
             case MarkEngine.MK_NINE_SELL:
-                return mUp;
+                return 0;
             case MarkEngine.MK_REBOUND:
             case MarkEngine.MK_FALLBACK:
-                return mReboundColor;
+                return 1;
             case MarkEngine.MK_MACD_GOLD:
+            case MarkEngine.MK_MACD_DEAD:
+                return 2;
             case MarkEngine.MK_KDJ_GOLD:
-                return mUp;
+            case MarkEngine.MK_KDJ_DEAD:
+                return 3;
+            case MarkEngine.MK_MA_GOLD:
+            case MarkEngine.MK_MA_DEAD:
+                return 4;
+            case MarkEngine.MK_BOLL_BREAK:
+            case MarkEngine.MK_BOLL_DROP:
+                return 5;
+            case MarkEngine.MK_CCI_HIGH:
+            case MarkEngine.MK_CCI_LOW:
+                return 6;
+            case MarkEngine.MK_VOL_UP:
+            case MarkEngine.MK_VOL_DOWN:
+                return 7;
             default:
-                return mDown;
+                return 0;
         }
     }
 
-    /** 一个标记：三角 + 一字标签。bull 时 y 是三角底边（尖朝上），bear 时尖朝下 */
-    private void drawMarkGlyph(Canvas canvas, float cx, float anchorY, float y, boolean bull,
-                               String text, int color, boolean curveMode) {
+    /** 涨跌定冷暖色调，指标定色相；对话框与图表共用 */
+    public static int signalColor(int kind, int upColor, int downColor) {
+        if (kind < 0 || kind >= MarkEngine.MK_COUNT) return downColor;
+        int base;
+        if (kind == MarkEngine.MK_NINE_BUY) base = downColor;
+        else if (kind == MarkEngine.MK_NINE_SELL) base = upColor;
+        else base = MarkEngine.MK_BULL[kind] ? upColor : downColor;
+        float[] hsv = new float[3];
+        Color.colorToHSV(base, hsv);
+        hsv[0] = (hsv[0] + MARK_HUE_OFFSETS[indicatorGroup(kind)] + 360f) % 360f;
+        return Color.HSVToColor(Color.alpha(base), hsv);
+    }
+
+    private int markColor(int kind) {
+        return signalColor(kind, mUp, mDown);
+    }
+
+    /** 对话框给同类涨跌上色用 */
+    public static boolean isBullMark(int index) {
+        return index >= 0 && index < MarkEngine.MK_COUNT && MarkEngine.MK_BULL[index];
+    }
+
+    /** 一个标记：三角固定在K线中心，只有文字可以横向错开 */
+    private void drawMarkGlyph(Canvas canvas, float cx, float textX, float anchorY, float y,
+                               float textBaseline, boolean bull, int kind, int color,
+                               boolean curveMode, float scale) {
         mPaint.setStyle(Paint.Style.FILL);
         mPaint.setColor(color);
         mTextPaint.setColor(color);
         // 折线模式在曲线上补一个实心点，标记与价格线视觉上连成一体
-        if (curveMode) canvas.drawCircle(cx, anchorY, dp(2f), mPaint);
+        if (curveMode) canvas.drawCircle(cx, anchorY, dp(2f * scale), mPaint);
         Path tri = new Path();
-        float h = sp(6);
+        float h = sp(4.5f * scale);
+        float half = sp(3f * scale);
         if (bull) {
             tri.moveTo(cx, y - h);
-            tri.lineTo(cx - sp(4), y);
-            tri.lineTo(cx + sp(4), y);
+            tri.lineTo(cx - half, y);
+            tri.lineTo(cx + half, y);
             tri.close();
             canvas.drawPath(tri, mPaint);
-            canvas.drawText(text, cx, y + sp(10), mTextPaint);
+            canvas.drawText(MarkEngine.MK_TEXT[kind], textX, textBaseline, mTextPaint);
         } else {
             tri.moveTo(cx, y + h);
-            tri.lineTo(cx - sp(4), y);
-            tri.lineTo(cx + sp(4), y);
+            tri.lineTo(cx - half, y);
+            tri.lineTo(cx + half, y);
             tri.close();
             canvas.drawPath(tri, mPaint);
-            canvas.drawText(text, cx, y - sp(3), mTextPaint);
+            canvas.drawText(MarkEngine.MK_TEXT[kind], textX, textBaseline, mTextPaint);
         }
+    }
+
+    /** 九转序列：在第 9 根及它之前 8 根 K 线旁各点一个小圆点 */
+    private void drawNineBarDots(Canvas canvas, int end, boolean bull, float[] range, int color,
+                                 float scale) {
+        canvas.save();
+        canvas.clipRect(mMainRect);
+        mPaint.setStyle(Paint.Style.FILL);
+        mPaint.setColor(color);
+        float radius = Math.max(dp(0.8f), dp(1.6f * scale));
+        for (int i = Math.max(0, end - 8); i <= end; i++) {
+            Quote q = mData.get(i);
+            float price = bull ? q.low : q.high;
+            float y = yOf(price, range) + (bull ? sp(4f * scale) : -sp(4f * scale));
+            canvas.drawCircle(xOf(i), y, radius, mPaint);
+        }
+        canvas.restore();
     }
 
     private void drawPanel(Canvas canvas) {
         if (mPanelRect.isEmpty() || mPanelRect.height() <= 0) return;
-        float[] closes = Indicators.closes(mData);
         float left = mPanelRect.left;
         float top = mPanelRect.top;
         float bottom = mPanelRect.bottom;
 
         // 指标数据不足时回退到成交量面板（脚本 _draw_panel 口径）
-        final int mode = (mPanelMode == PANEL_RSI && mData.size() <= 14) ? PANEL_VOLUME : mPanelMode;
+        final int mode = effectivePanelMode();
         if (mode == PANEL_MACD) {
-            Indicators.Macd macd = Indicators.macd(closes, 12, 26, 9);
+            Indicators.Macd macd = mMacd;
             float max = 0f;
             for (int i = mStart; i < mStart + mVisible && i < mData.size(); i++) {
                 max = Math.max(max, Math.abs(macd.hist[i]));
                 max = Math.max(max, Math.abs(macd.dif[i]));
                 max = Math.max(max, Math.abs(macd.dea[i]));
             }
-            if (max <= 0f) max = 1f;
+            if (!isFinite(max) || max <= 0f) max = 1f;
             float mid = top + mPanelRect.height() / 2f;
             float half = mPanelRect.height() / 2f * 0.92f;
             float barWidth = Math.max(1f, mSlot * 0.3f);
@@ -932,14 +1416,13 @@ public class KLineView extends View {
             drawPanelScale(canvas, String.format(Locale.US, "%.2f", max), top);
             drawPanelLegend(canvas, new String[]{"DIF", "DEA"}, new int[]{mDif, mDea});
         } else if (mode == PANEL_RSI) {
-            float[] rsi = Indicators.rsi(closes, 14);
+            float[] rsi = mRsiValues;
             drawLevels(canvas, new float[]{30f, 50f, 70f});
             drawSeries(canvas, rsi, mRsi, 100f, false);
             drawPanelScale(canvas, "100", top);
             drawPanelScale(canvas, "0", bottom);
         } else if (mode == PANEL_KDJ) {
-            Indicators.Kdj kdj = Indicators.kdj(Indicators.highs(mData), Indicators.lows(mData),
-                    closes, 9, 3, 3);
+            Indicators.Kdj kdj = mKdj;
             drawLevelsScaled(canvas, new float[]{20f, 50f, 80f}, -20f, 120f);
             drawSeriesScaled(canvas, kdj.k, mDea, -20f, 120f);   // K
             drawSeriesScaled(canvas, kdj.d, mDif, -20f, 120f);   // D
@@ -948,12 +1431,50 @@ public class KLineView extends View {
             drawPanelScale(canvas, "0", panelY(0f, -20f, 120f));
             drawPanelLegend(canvas, new String[]{"K", "D", "J"},
                     new int[]{mDea, mDif, mRsi});
+        } else if (mode == PANEL_CCI) {
+            float[] cci = mCci;
+            drawLevelsScaled(canvas, new float[]{-100f, 0f, 100f}, -200f, 200f);
+            drawSeriesScaled(canvas, cci, mRsi, -200f, 200f);
+            drawPanelScale(canvas, "100", panelY(100f, -200f, 200f));
+            drawPanelScale(canvas, "0", panelY(0f, -200f, 200f));
+            drawPanelScale(canvas, "-100", panelY(-100f, -200f, 200f));
+            drawPanelLegend(canvas, new String[]{"CCI"}, new int[]{mRsi});
+        } else if (mode == PANEL_DMI) {
+            Indicators.Dmi dmi = mDmi;
+            drawLevelsScaled(canvas, new float[]{20f, 50f, 80f}, 0f, 100f);
+            drawSeriesScaled(canvas, dmi.plusDi, mUp, 0f, 100f);
+            drawSeriesScaled(canvas, dmi.minusDi, mDown, 0f, 100f);
+            drawSeriesScaled(canvas, dmi.adx, mDif, 0f, 100f);
+            drawPanelScale(canvas, "100", top);
+            drawPanelScale(canvas, "0", bottom);
+            drawPanelLegend(canvas, new String[]{"+DI", "-DI", "ADX"},
+                    new int[]{mUp, mDown, mDif});
+        } else if (mode == PANEL_OBV) {
+            float[] obv = mObv;
+            float min = Float.MAX_VALUE;
+            float max = -Float.MAX_VALUE;
+            for (int i = mStart; i < mStart + mVisible && i < mData.size(); i++) {
+                min = Math.min(min, obv[i]);
+                max = Math.max(max, obv[i]);
+            }
+            if (!isFinite(min) || !isFinite(max)
+                    || min == Float.MAX_VALUE || max == -Float.MAX_VALUE) {
+                min = 0f;
+                max = 1f;
+            } else if (min == max) {
+                min -= 1f;
+                max += 1f;
+            }
+            drawSeriesScaled(canvas, obv, mDea, min, max);
+            drawPanelScale(canvas, compact(max), top);
+            drawPanelScale(canvas, compact(min), bottom);
+            drawPanelLegend(canvas, new String[]{"OBV"}, new int[]{mDea});
         } else {
             float max = 0f;
             for (int i = mStart; i < mStart + mVisible && i < mData.size(); i++) {
                 max = Math.max(max, mData.get(i).volume);
             }
-            if (max <= 0f) {
+            if (!isFinite(max) || max <= 0f) {
                 max = 1f;
                 mTextPaint.setColor(mTextDim);
                 mTextPaint.setTextSize(sp(10));
@@ -979,7 +1500,7 @@ public class KLineView extends View {
         canvas.drawText(PANEL_NAMES[mode], left + dp(2), top + sp(10), mTextPaint);
     }
 
-    /** 副图纵轴：把数值映射到 [min, max] 区间（KDJ 用 -20~120，J 常冲出 0~100） */
+    /** 副图纵轴：数值映射到 [min, max] */
     private float panelY(float value, float min, float max) {
         return mPanelRect.bottom - (value - min) / (max - min) * mPanelRect.height();
     }
@@ -1014,7 +1535,7 @@ public class KLineView extends View {
         }
     }
 
-    /** 画一条曲线：value 到 y 的映射由 max 决定（MACD 居中，RSI 用 0~100） */
+    /** 画一条曲线，y 由 max 决定 */
     private void drawSeries(Canvas canvas, float[] values, int color, float max, boolean centered) {
         mLinePaint.setColor(color);
         mLinePaint.setStrokeWidth(dp(1));
@@ -1077,8 +1598,8 @@ public class KLineView extends View {
     }
 
     /** 底部时间轴：按间距抽稀 + 贴边内移 + 与前标签防重叠 */
-    private void drawTimeAxis(Canvas canvas) {
         // 基线在时间轴高度里垂直居中（写死 sp(12) 时，字体放大后会顶出画布底部）
+    private void drawTimeAxis(Canvas canvas) {
         Paint.FontMetrics fm = mTextPaint.getFontMetrics();
         float height = mAxisHeight > 0 ? mAxisHeight : sp(14);
         float y = mAxisTop + height / 2f - (fm.ascent + fm.descent) / 2f;
@@ -1086,18 +1607,20 @@ public class KLineView extends View {
         mTextPaint.setTextSize(sp(9));
         mTextPaint.setTextAlign(Paint.Align.CENTER);
         int step = Math.max(1, mVisible / 6);
-        SimpleDateFormat fmt = new SimpleDateFormat(timePattern(), Locale.US);
+        SimpleDateFormat fmt = axisFormatter();
         float minGap = dp(8);                       // 两个标签之间至少留这么多空隙
         float left = dp(2);
         float right = getWidth() - dp(4);
         float lastRight = Float.NEGATIVE_INFINITY;  // 上一个已画标签的右边界
-        int end = Math.min(mData.size(), mStart + mVisible);
-        for (int i = mStart; i < end; i += step) {
+        int first = indexOfX(mMainRect.left);
+        int last = indexOfX(mMainRect.right);
+        if (first < 0 || last < 0) return;
+        for (int i = first; i <= last; i += step) {
             String label = formatTime(mData.get(i).time, fmt);
             float half = mTextPaint.measureText(label) / 2f;
             if (half <= 0f) continue;
-            float x = xOf(i);
             // 首尾两个标签贴边时向内收，保证整串文字都在画布内
+            float x = xOf(i);
             x = Math.max(x, left + half);
             x = Math.min(x, right - half);
             if (x - half < lastRight + minGap) continue;   // 会和前一个标签叠上，跳过
@@ -1116,15 +1639,15 @@ public class KLineView extends View {
         drawDashedLine(canvas, mMainRect.left, y, x, y, mCursor);
         mPaint.setStyle(Paint.Style.FILL);
         mPaint.setColor(q.isUp() ? mUp : mDown);
-        canvas.drawCircle(x, y, Math.max(2.5f, dp(2.5f)), mPaint);
         // 光标读数钉在轴上（参考 PhoneStock）：右侧价格签 + 底部时间签
+        canvas.drawCircle(x, y, Math.max(2.5f, dp(2.5f)), mPaint);
         drawAxisTag(canvas, fmt(q.close), mMainRect.right + dp(1), y - sp(7), y + sp(7), true);
-        String label = formatTime(q.time, new SimpleDateFormat(timePattern(), Locale.US));
+        String label = formatTime(q.time, axisFormatter());
         float cx = clamp(x, mMainRect.left + dp(20), mMainRect.right - dp(20));
         drawAxisTag(canvas, label, cx - dp(20), mAxisTop, mAxisTop + mAxisHeight, false);
     }
 
-    /** 轴上的小标签块：isPrice=true 时文字左对齐（价格轴），否则居中（时间轴） */
+    /** 轴上标签块：价格轴左对齐，时间轴居中 */
     private void drawAxisTag(Canvas canvas, String text, float left, float top, float bottom, boolean isPrice) {
         if (text == null || text.isEmpty()) return;
         mTextPaint.setTextSize(sp(9));
@@ -1144,7 +1667,7 @@ public class KLineView extends View {
         }
     }
 
-    /** 详情浮窗：该根的时间/OHLC/量额/振幅/涨跌 + 副图指标联动 + 盘口（有则补），位置自动避让光标 */
+    /** 详情浮窗：行情 + 指标读数，自动避让光标 */
     private void drawTooltip(Canvas canvas, float[] range) {
         if (mSelected < 0 || mSelected >= mData.size()) return;
         Quote q = mData.get(mSelected);
@@ -1157,15 +1680,19 @@ public class KLineView extends View {
                 + "   额 " + (q.amount > 0 ? compact(q.amount) : "-"));
         rows.add("振幅 " + String.format(Locale.US, "%.2f%%", q.amplitude(base)));
         // 副图指标联动（参考 PhoneStock：光标浮窗里带出指标读数），与当前副图模式对应
-        String indicator = panelValueAt(mSelected);
-        if (indicator != null) rows.add(indicator);
         // 分时模式下带出该时刻的均价（当日累计均值）
-        if (mLineMode && mPrevClose > 0f && mSelected < mData.size()) {
-            float sum = 0f;
-            for (int i = 0; i <= mSelected; i++) sum += mData.get(i).close;
-            rows.add("均价 " + fmt(sum / (mSelected + 1)));
+        List<ValueSpan> indicatorSpans = panelValuesAt(mSelected);
+        int indicatorRow = -1;
+        if (indicatorSpans != null && !indicatorSpans.isEmpty()) {
+            StringBuilder indicator = new StringBuilder();
+            for (ValueSpan span : indicatorSpans) indicator.append(span.text);
+            indicatorRow = rows.size();
+            rows.add(indicator.toString());
         }
         // 市值/流通/市盈/换手按选中根换算，取不到的项显示 -
+        if (mLineMode && mPrevClose > 0f && mSelected < mData.size()) {
+            rows.add("均价 " + fmt(mClosePrefix[mSelected + 1] / (mSelected + 1)));
+        }
         DayStats stats = statsAt(mSelected);
         if (stats.hasAny()) {
             rows.add("市值 " + capOrDash(stats.totalCap)
@@ -1208,9 +1735,14 @@ public class KLineView extends View {
         mTextPaint.setTextAlign(Paint.Align.LEFT);
         for (int i = 0; i < lines.length; i++) {
             // 浮窗底在两套配色下都是深色：文字用浮窗专用色，涨跌行沿用红涨绿跌
+            float baseline = boxY + pad + lineH * i + sp(11);
+            if (i == indicatorRow && indicatorSpans != null) {
+                drawValueSpans(canvas, indicatorSpans, boxX + pad, baseline);
+                continue;
+            }
             mTextPaint.setColor(i == 0 ? mTooltipTextDim : (i == lines.length - 1
                     ? changeColor(pct) : mTooltipText));
-            canvas.drawText(lines[i], boxX + pad, boxY + pad + lineH * i + sp(11), mTextPaint);
+            canvas.drawText(lines[i], boxX + pad, baseline, mTextPaint);
         }
         canvas.restoreToCount(save);
     }
@@ -1242,8 +1774,8 @@ public class KLineView extends View {
         }
         if (q.turnoverRate > 0f) {
             stats.turnover = q.turnoverRate;
-        } else if (mSnapshot != null && mSnapshot.turnoverRate > 0d) {
             // 其它源按成交量比折算，周期口径不符则留空
+        } else if (mSnapshot != null && mSnapshot.turnoverRate > 0d) {
             if (mLineMode) {
                 double total = 0d;
                 double until = 0d;
@@ -1272,29 +1804,66 @@ public class KLineView extends View {
         return Double.isNaN(value) ? "-" : String.format(Locale.US, "%.2f", value);
     }
 
+    /** 浮窗里一段带颜色的指标读数：颜色与副图对应曲线一致 */
+    private static final class ValueSpan {
+        final String text;
+        final int color;
+
+        ValueSpan(String text, int color) {
+            this.text = text;
+            this.color = color;
+        }
+    }
+
     /** 选中根对应的副图指标读数（无成交量面板返回 null；NaN 显示 -） */
-    private String panelValueAt(int index) {
+    private List<ValueSpan> panelValuesAt(int index) {
         if (index < 0 || index >= mData.size()) return null;
-        float[] closes = Indicators.closes(mData);
-        int mode = (mPanelMode == PANEL_RSI && mData.size() <= 14) ? PANEL_VOLUME : mPanelMode;
+        int mode = effectivePanelMode();
+        List<ValueSpan> spans = new ArrayList<>();
         switch (mode) {
             case PANEL_MACD: {
-                Indicators.Macd macd = Indicators.macd(closes, 12, 26, 9);
-                return String.format(Locale.US, "DIF %s  DEA %s  MACD %s",
-                        num2(macd.dif[index]), num2(macd.dea[index]), num2(macd.hist[index]));
+                float hist = mMacd.hist[index];
+                int histColor = Float.isNaN(hist) ? mTextDim : (hist >= 0f ? mUp : mDown);
+                spans.add(new ValueSpan("DIF " + num2(mMacd.dif[index]) + "  ", mDif));
+                spans.add(new ValueSpan("DEA " + num2(mMacd.dea[index]) + "  ", mDea));
+                spans.add(new ValueSpan("MACD " + num2(hist), histColor));
+                return spans;
             }
             case PANEL_RSI: {
-                float[] rsi = Indicators.rsi(closes, 14);
-                return "RSI " + num2(rsi[index]);
+                spans.add(new ValueSpan("RSI " + num2(mRsiValues[index]), mRsi));
+                return spans;
             }
             case PANEL_KDJ: {
-                Indicators.Kdj kdj = Indicators.kdj(Indicators.highs(mData), Indicators.lows(mData),
-                        closes, 9, 3, 3);
-                return String.format(Locale.US, "K %s  D %s  J %s",
-                        num2(kdj.k[index]), num2(kdj.d[index]), num2(kdj.j[index]));
+                spans.add(new ValueSpan("K " + num2(mKdj.k[index]) + "  ", mDea));
+                spans.add(new ValueSpan("D " + num2(mKdj.d[index]) + "  ", mDif));
+                spans.add(new ValueSpan("J " + num2(mKdj.j[index]), mRsi));
+                return spans;
+            }
+            case PANEL_CCI: {
+                spans.add(new ValueSpan("CCI " + num2(mCci[index]), mRsi));
+                return spans;
+            }
+            case PANEL_DMI: {
+                spans.add(new ValueSpan("+DI " + num2(mDmi.plusDi[index]) + "  ", mUp));
+                spans.add(new ValueSpan("-DI " + num2(mDmi.minusDi[index]) + "  ", mDown));
+                spans.add(new ValueSpan("ADX " + num2(mDmi.adx[index]), mDif));
+                return spans;
+            }
+            case PANEL_OBV: {
+                spans.add(new ValueSpan("OBV " + compact(mObv[index]), mDea));
+                return spans;
             }
             default:
                 return null;    // 成交量面板：量/额已在上面单独一行
+        }
+    }
+
+    /** 按段绘制指标读数，每段用对应曲线的颜色 */
+    private void drawValueSpans(Canvas canvas, List<ValueSpan> spans, float x, float y) {
+        for (ValueSpan span : spans) {
+            mTextPaint.setColor(span.color);
+            canvas.drawText(span.text, x, y, mTextPaint);
+            x += mTextPaint.measureText(span.text);
         }
     }
 
@@ -1310,10 +1879,9 @@ public class KLineView extends View {
         canvas.drawLine(x0, y0, x1, y1, mLinePaint);
         mLinePaint.setPathEffect(null);
     }
-
     // ===== 坐标换算 =====
     private float xOf(int index) {
-        return mMainRect.left + mSlot * (index - mStart + 0.5f);
+        return mMainRect.left + mSlot * (index - mStart + 0.5f) + mScrollOffsetX;
     }
 
     private float yOf(float price, float[] range) {
@@ -1328,13 +1896,12 @@ public class KLineView extends View {
 
     private int indexOfX(float x) {
         if (mSlot <= 0) return -1;
-        int index = mStart + (int) Math.floor((x - mMainRect.left) / mSlot);
+        int index = mStart + (int) Math.floor((x - mMainRect.left - mScrollOffsetX) / mSlot);
         if (index < mStart) index = mStart;
         if (index >= mStart + mVisible) index = mStart + mVisible - 1;
         if (index < 0 || index >= mData.size()) return -1;
         return index;
     }
-
     // ===== 交互 =====
     @Override
     public boolean onTouchEvent(MotionEvent event) {
@@ -1343,7 +1910,8 @@ public class KLineView extends View {
         mGestureDetector.onTouchEvent(event);
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
-                mLastX = event.getX();
+                mActivePointerId = event.getPointerId(0);
+                mLastX = event.getX(0);
                 mMoved = false;
                 if (mVelocityTracker == null) {
                     mVelocityTracker = VelocityTracker.obtain();
@@ -1354,11 +1922,22 @@ public class KLineView extends View {
                 mScroller.forceFinished(true);          // 落手即停住惯性
                 if (mSelected >= 0) scheduleTooltipHide();
                 return true;
+            case MotionEvent.ACTION_POINTER_DOWN:
+                mActivePointerId = event.getPointerId(event.getActionIndex());
+                mLastX = event.getX(event.getActionIndex());
+                if (mVelocityTracker != null) mVelocityTracker.addMovement(event);
+                return true;
             case MotionEvent.ACTION_MOVE:
                 if (mVelocityTracker != null) mVelocityTracker.addMovement(event);
+                int pointerIndex = event.findPointerIndex(mActivePointerId);
+                if (pointerIndex < 0) {
+                    pointerIndex = 0;
+                    mActivePointerId = event.getPointerId(0);
+                }
+                float activeX = event.getX(pointerIndex);
                 if (mCrosshair) {
                     // 长按跟随：光标吸附到最近的K线，滚动被挂起
-                    int hit = indexOfX(event.getX());
+                    int hit = indexOfX(activeX);
                     if (hit >= 0 && hit != mSelected) {
                         mSelected = hit;
                         publishSelection();
@@ -1368,19 +1947,39 @@ public class KLineView extends View {
                     return true;
                 }
                 if (mScaling || event.getPointerCount() > 1) return true;
-                float dx = event.getX() - mLastX;
+                float dx = activeX - mLastX;
+                mLastX = activeX;
                 if (Math.abs(dx) > 1f) mMoved = true;
-                int shifted = (int) (dx / Math.max(mSlot, 1f));
-                if (shifted != 0) {
-                    mStart -= shifted;
-                    mPendingTail = false;               // 用户主动离开最新端，刷新不再跟随
-                    clampStart();
-                    mLastX = event.getX();
-                    invalidate();
+                float slot = Math.max(mSlot, 1f);
+                float wantOffset = mScrollOffsetX + dx;
+                int wantStart = mStart;
+                while (wantOffset > 0f) {
+                    wantStart--;
+                    wantOffset -= slot;
                 }
+                while (wantOffset < -slot) {
+                    wantStart++;
+                    wantOffset += slot;
+                }
+                mPendingTail = false;
+                int oldStart = mStart;
+                float oldOffset = mScrollOffsetX;
+                mScrollOffsetX = wantOffset;
+                computeVisible();
+                int maxStart = Math.max(0, mData.size() - mVisible);
+                if (wantStart < 0 || wantStart > maxStart) {
+                    mStart = oldStart;
+                    mScrollOffsetX = oldOffset;
+                    computeVisible();
+                } else {
+                    mStart = wantStart;
+                }
+                boolean changed = mStart != oldStart || Math.abs(mScrollOffsetX - oldOffset) > 0.01f;
+                if (changed) invalidate();
                 return true;
             case MotionEvent.ACTION_UP:
                 if (mVelocityTracker != null) mVelocityTracker.addMovement(event);
+                mActivePointerId = -1;
                 if (mCrosshair) {
                     mCrosshair = false;
                     recycleVelocity();
@@ -1397,10 +1996,17 @@ public class KLineView extends View {
                 recycleVelocity();
                 return true;
             case MotionEvent.ACTION_CANCEL:
+                mCrosshair = false;
+                mActivePointerId = -1;
+                recycleVelocity();
+                return true;
             case MotionEvent.ACTION_POINTER_UP:
-                if (event.getActionMasked() == MotionEvent.ACTION_CANCEL) {
-                    mCrosshair = false;
-                    recycleVelocity();
+                if (event.getPointerId(event.getActionIndex()) == mActivePointerId) {
+                    int next = event.getActionIndex() == 0 ? 1 : 0;
+                    if (next < event.getPointerCount()) {
+                        mActivePointerId = event.getPointerId(next);
+                        mLastX = event.getX(next);
+                    }
                 }
                 return true;
             default:
@@ -1415,11 +2021,11 @@ public class KLineView extends View {
         }
     }
 
-    /** fling：把当前视窗起点换算到像素域交给 OverScroller，computeScroll 里再换算回根下标 */
+    /** fling：小数视窗起点换算到像素域交给 OverScroller */
     private void startFling(float vx) {
         int maxStart = Math.max(0, mData.size() - mVisible);
         if (maxStart <= 0) return;
-        mScroller.fling((int) (mStart * mSlot), 0, (int) -vx, 0,
+        mScroller.fling((int) (mStart * mSlot + mScrollOffsetX), 0, (int) -vx, 0,
                 0, (int) (maxStart * mSlot), 0, 0);
         postInvalidateOnAnimation();
     }
@@ -1427,11 +2033,21 @@ public class KLineView extends View {
     @Override
     public void computeScroll() {
         if (mScroller.computeScrollOffset()) {
-            int newStart = Math.round(mScroller.getCurrX() / Math.max(mSlot, 1f));
+            float slot = Math.max(mSlot, 1f);
+            float fraction = mScroller.getCurrX() / slot;
+            int newStart = (int) Math.floor(fraction);
+            float newOffset = (newStart - fraction) * slot;
             int maxStart = Math.max(0, mData.size() - mVisible);
-            newStart = Math.max(0, Math.min(maxStart, newStart));
-            if (newStart != mStart) {
+            if (newStart < 0) {
+                newStart = 0;
+                newOffset = mScrollOffsetX;
+            } else if (newStart > maxStart) {
+                newStart = maxStart;
+                newOffset = mScrollOffsetX;
+            }
+            if (newStart != mStart || Math.abs(newOffset - mScrollOffsetX) > 0.5f) {
                 mStart = newStart;
+                mScrollOffsetX = newOffset;
                 mPendingTail = false;
                 invalidate();
             }
@@ -1490,13 +2106,10 @@ public class KLineView extends View {
                 ChartTime.briefTime(q.time), fmt(q.open), fmt(q.high), fmt(q.low), fmt(q.close),
                 volume, amount, cap, q.changePercent(base)));
     }
-
     // ===== 工具 =====
     private boolean hasVolume() {
-        for (Quote q : mData) {
-            if (q.volume > 0f) return true;
-        }
-        return false;
+        if (mIndicatorVersion != mDataVersion) ensureIndicatorCache();
+        return mHasVolume;
     }
 
     /** 由价格跨度决定小数位（与脚本 price_decimals 同阈值） */
@@ -1524,10 +2137,19 @@ public class KLineView extends View {
         return String.format(Locale.US, "%.0f", value);
     }
 
-    /** 时间轴格式（脚本 time_label_format）：日线按跨度降级，日内同日只显时分（解析/格式化见 {@link ChartTime}） */
+    /** 时间轴格式按周期与跨度降级 */
     private String timePattern() {
         int end = Math.min(mData.size(), mStart + mVisible) - 1;
         return ChartTime.pattern(mInterval, mData, mStart, end);
+    }
+
+    private SimpleDateFormat axisFormatter() {
+        String pattern = timePattern();
+        if (mAxisFormatter == null || !mAxisPattern.equals(pattern)) {
+            mAxisFormatter = new SimpleDateFormat(pattern, Locale.US);
+            mAxisPattern = pattern;
+        }
+        return mAxisFormatter;
     }
 
     private String formatTime(String time, SimpleDateFormat fmt) {
@@ -1539,7 +2161,7 @@ public class KLineView extends View {
     }
 
     private float sp(float value) {
-        return value * getResources().getDisplayMetrics().scaledDensity;
+        return value * mScaledDensity;
     }
 
     private static float clamp(float value, float min, float max) {

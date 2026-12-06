@@ -44,13 +44,15 @@ public final class MarketPalette {
     public final int dif;
     public final int dea;
     public final int rsi;
+    public final int bollUpper;       // 布林上轨
+    public final int bollLower;       // 布林下轨
     public final int cursor;          // 十字光标 / 最新价虚线
     public final int trend;           // 分时折线（1分钟等超短周期）
     public final int avg;             // 分时均价线
-    public final int tooltipBg;       // 详情浮窗底（带 alpha）
+    public final int tooltipBg;       // 详情浮窗底（带 alpha，日间浅底 / 夜间深底）
     public final int tooltipStroke;
-    public final int tooltipText;     // 浮窗里的正文（浮窗底始终是深色，跟页面正文色分开取）
-    public final int tooltipTextDim;  // 浮窗里的次级文字（时间那行）
+    public final int tooltipText;     // 浮窗正文（跟随浮窗底明暗单独取色）
+    public final int tooltipTextDim;  // 浮窗次级文字（时间那行）
     public final int rebound;         // 反弹信号
 
     private MarketPalette(Context c, boolean night) {
@@ -80,6 +82,8 @@ public final class MarketPalette {
         dif = color(c, R.color.market_dif);
         dea = color(c, R.color.market_dea);
         rsi = color(c, R.color.market_rsi);
+        bollUpper = color(c, R.color.market_boll_upper);
+        bollLower = color(c, R.color.market_boll_lower);
         cursor = color(c, R.color.market_flat);
         trend = color(c, R.color.market_trend);
         avg = color(c, R.color.market_avg);

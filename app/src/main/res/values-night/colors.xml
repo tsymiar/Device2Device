@@ -8,7 +8,6 @@
     <color name="status_text">#80CBC4</color>
     <color name="card_divider">#546E7A</color>
 
-    <!-- ===== 行情配色（深色） ===== -->
     <color name="market_bg">#FF0E1116</color>
     <color name="market_panel">#FF151A21</color>
     <color name="market_panel_pressed">#FF223040</color>
@@ -45,7 +44,6 @@
     <color name="market_widget_stroke">#FF3C4A66</color>
     <color name="market_widget_text">#FFE8EAED</color>
 
-    <!-- ===== 局域网消息（深色卡片） ===== -->
     <color name="lan_card">#FF1E1E1E</color>
     <color name="lan_panel">#FF252A2E</color>
     <color name="lan_stroke">#FF455A64</color>
@@ -81,7 +79,6 @@
     <color name="chat_card">#FF1E1E1E</color>
     <color name="chat_card_stroke">#FF3A4048</color>
 
-    <!-- ===== 通用语义色（深色） ===== -->
     <color name="ui_bg">#FF0E1116</color>
     <color name="ui_card">#FF1C2128</color>
     <color name="ui_card_alt">#FF232A33</color>
@@ -116,10 +113,14 @@
     <color name="colorPrimaryDark">#FF004D40</color>
     <color name="colorAccent">#FFF48FB1</color>
 
-    <!-- ===== SSH 终端台配色（夜间）：墨青终端 ===== -->
     <color name="ssh_panel_bg">#FF161D24</color>
     <color name="ssh_output_bg">#FF0B1219</color>
     <color name="ssh_output_text">#FFB8E4D8</color>
     <color name="ssh_key_bg">#FF14302B</color>
     <color name="ssh_key_text">#FF9FE3D8</color>
+    <color name="wave_accent">#FF4DB6AC</color>
+    <color name="wave_accent_pressed">#FF26A69A</color>
+    <color name="wave_primary_dark">#FF00796B</color>
+    <color name="wave_stroke">#FF2C4F4A</color>
+    <color name="wave_preview">#FF64B5F6</color>
 </resources>

@@ -94,11 +94,11 @@ public class MarketWidgetProvider extends AppWidgetProvider {
     private static final Map<Integer, Long> sStamp = new ConcurrentHashMap<>();
     /** 正在取数的部件：列表重新绑定频繁，避免同一批请求被重复发送 */
     private static final Set<Integer> sPending = Collections.newSetFromMap(new ConcurrentHashMap<Integer, Boolean>());
+    /** 配置每变一次就加一代，旧请求的回调即使迟到也不能再写缓存/刷界面 */
+    private static final Map<Integer, Long> sGeneration = new ConcurrentHashMap<>();
     /** 缓存多久算过期：列表重新绑定时据此补一次取数 */
     private static final long STALE_MS = 60000L;
-
     // 与小部件布局 / 行情页一致：文字色与涨跌色都取 color 资源，日间夜间自动切换
-
     // ===== 配置读写 =====
     /** 一个标的 */
     public static final class Item {
@@ -164,6 +164,26 @@ public class MarketWidgetProvider extends AppWidgetProvider {
         return items;
     }
 
+    /** 配置变更 / 部件删除：作废旧代请求并清掉这一代的缓存 */
+    static void invalidate(int... appWidgetIds) {
+        if (appWidgetIds == null) return;
+        for (int id : appWidgetIds) {
+            sGeneration.put(id, generationOf(id) + 1);
+            sPending.remove(id);
+            sRows.remove(id);
+            sStamp.remove(id);
+        }
+    }
+
+    private static long generationOf(int appWidgetId) {
+        Long generation = sGeneration.get(appWidgetId);
+        return generation == null ? 0L : generation;
+    }
+
+    private static boolean isCurrent(int appWidgetId, long generation) {
+        return generationOf(appWidgetId) == generation;
+    }
+
     public static void saveItems(Context context, int appWidgetId, List<Item> items) {
         if (items == null || items.isEmpty()) return;
         List<Item> keep = items.size() > MAX_ITEMS ? new ArrayList<>(items.subList(0, MAX_ITEMS)) : items;
@@ -174,10 +194,9 @@ public class MarketWidgetProvider extends AppWidgetProvider {
             sb.append(it.source).append('\t').append(it.symbol).append('\t').append(it.name);
         }
         // 配置变了：旧的价格缓存和正在跑的取数请求都作废，下次按新列表来
-        sPending.remove(appWidgetId);
-        sRows.remove(appWidgetId);
-        Item first = keep.get(0);
         // 单标的键同步写一份首项：其它读取点仍能拿到一个标的
+        invalidate(appWidgetId);
+        Item first = keep.get(0);
         context.getSharedPreferences(PREF_WIDGET, Context.MODE_PRIVATE).edit()
                 .putString(K_ITEMS + appWidgetId, sb.toString())
                 .putString(K_SOURCE + appWidgetId, first.source)
@@ -239,6 +258,7 @@ public class MarketWidgetProvider extends AppWidgetProvider {
     @Override
     public void onDeleted(Context context, int[] appWidgetIds) {
         super.onDeleted(context, appWidgetIds);
+        invalidate(appWidgetIds);
         clearPrefs(context, appWidgetIds);
     }
 
@@ -261,11 +281,10 @@ public class MarketWidgetProvider extends AppWidgetProvider {
     @Override
     public void onAppWidgetOptionsChanged(Context context, AppWidgetManager manager,
                                           int appWidgetId, Bundle newOptions) {
-        super.onAppWidgetOptionsChanged(context, manager, appWidgetId, newOptions);
         // 用户拉伸部件后行数可能要变，直接走一次刷新（行数按新高度算）
+        super.onAppWidgetOptionsChanged(context, manager, appWidgetId, newOptions);
         onUpdate(context, manager, new int[]{appWidgetId});
     }
-
     // ===== 广播入口 =====
     @Override
     public void onReceive(Context context, Intent intent) {
@@ -287,9 +306,9 @@ public class MarketWidgetProvider extends AppWidgetProvider {
             }
             onUpdate(context, manager, ids);
             return;
-        }
         // 深浅模式切换：行里的文字颜色是更新那一刻写死的，不重画就停在旧配色上。
         // 这个广播只投递给运行时注册的接收器（见 MarketWidgetApp），manifest 里收不到
+        }
         if (Intent.ACTION_CONFIGURATION_CHANGED.equals(intent.getAction())) {
             repaintAll(context);
         }
@@ -303,10 +322,11 @@ public class MarketWidgetProvider extends AppWidgetProvider {
         if (ids == null || ids.length == 0) return;
         for (int widgetId : ids) {
             try {
+                Long stamp = sStamp.get(widgetId);
                 manager.updateAppWidget(widgetId,
                         baseViews(context, widgetId, readItems(context, widgetId),
-                                context.getString(R.string.market_loading)));
                 // 行也是 RemoteViews 里写死的颜色，让数据源按新配置重铺一遍
+                                stamp == null ? "" : timeOf(stamp)));
                 manager.notifyAppWidgetViewDataChanged(widgetId, R.id.widget_list);
             } catch (Throwable t) {
                 Log.w(TAG, "list widget repaint failed", t);
@@ -322,7 +342,7 @@ public class MarketWidgetProvider extends AppWidgetProvider {
         final PendingResult pending = goAsync();
         final Batch batch = new Batch(pending, appWidgetIds.length);
         // 兜底：网络一直没回来也要结束广播
-        new Handler(Looper.getMainLooper()).postDelayed(batch::force, TIMEOUT_MS);
+        batch.schedule(TIMEOUT_MS);
 
         for (int id : appWidgetIds) {
             refreshOne(context, manager, id, batch);
@@ -334,19 +354,24 @@ public class MarketWidgetProvider extends AppWidgetProvider {
      * 任何一步出错都要把原因写在部件上，不能让桌面那边崩掉（崩了的表现就是"加不上小部件"）。
      */
     private static void refreshOne(Context context, AppWidgetManager manager, int widgetId, Batch batch) {
+        if (!sPending.add(widgetId)) {
+            if (batch != null) batch.tick();
+            return;
+        }
+        final long generation = generationOf(widgetId);
         try {
             final List<Item> items = readItems(context, widgetId);
             rowsFor(context, widgetId);     // 行数先按当前配置对齐，列表才会增删行
             manager.updateAppWidget(widgetId,
                     baseViews(context, widgetId, items, context.getString(R.string.market_loading)));
-            manager.notifyAppWidgetViewDataChanged(widgetId, R.id.widget_list);
             // 同一批取数还没回来就别再发一遍（列表重绑、配置页刷新都会走到这里）
-            if (!sPending.add(widgetId)) {
-                if (batch != null) batch.tick();
-                return;
-            }
+            manager.notifyAppWidgetViewDataChanged(widgetId, R.id.widget_list);
 
-            fetchAll(context, manager, widgetId, items, rows -> {
+            fetchAll(context, manager, widgetId, items, generation, rows -> {
+                if (!isCurrent(widgetId, generation)) {
+                    if (batch != null) batch.tick();
+                    return;
+                }
                 cacheRows(widgetId, rows);
                 sPending.remove(widgetId);
                 try {
@@ -359,12 +384,16 @@ public class MarketWidgetProvider extends AppWidgetProvider {
             });
         } catch (Throwable t) {
             Log.w(TAG, "widget update failed", t);
-            sPending.remove(widgetId);
+            if (isCurrent(widgetId, generation)) sPending.remove(widgetId);
             try {
-                RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget_market_list);
-                views.setOnClickPendingIntent(R.id.widget_root, openMarket(context, widgetId));
-                views.setTextViewText(R.id.widget_meta, "加载失败：" + t.getClass().getSimpleName());
-                manager.updateAppWidget(widgetId, views);
+                List<Item> items;
+                try {
+                    items = readItems(context, widgetId);
+                } catch (Throwable ignored) {
+                    items = new ArrayList<>();
+                }
+                manager.updateAppWidget(widgetId, baseViews(context, widgetId, items,
+                        "加载失败：" + t.getClass().getSimpleName()));
             } catch (Throwable ignored) {
             }
             if (batch != null) batch.tick();
@@ -421,9 +450,14 @@ public class MarketWidgetProvider extends AppWidgetProvider {
     }
 
     private static void cacheRows(int widgetId, Row[] rows) {
+        cacheRows(widgetId, rows, true);
+    }
+
+    /** complete=false 只更新行内容，不写时间戳：部分标的回来不能把整批标记为「新鲜」 */
+    private static void cacheRows(int widgetId, Row[] rows, boolean complete) {
         if (rows == null) return;
         sRows.put(widgetId, new ArrayList<>(Arrays.asList(rows)));
-        sStamp.put(widgetId, System.currentTimeMillis());
+        if (complete) sStamp.put(widgetId, System.currentTimeMillis());
     }
 
     /**
@@ -450,7 +484,6 @@ public class MarketWidgetProvider extends AppWidgetProvider {
         Intent intent = new Intent(context, MarketWidgetProvider.class).setAction(ACTION_REFRESH);
         context.sendBroadcast(intent);
     }
-
     // ===== 取数 =====
     /** 一个标的的取数结果（包可见：列表 Factory 要按位置取行） */
     static final class Row {
@@ -499,7 +532,8 @@ public class MarketWidgetProvider extends AppWidgetProvider {
      * 再 notify 一次列表，界面是「一条条按获取顺序跳出来」，没回来的那几行还是「加载中」。
      */
     private static void fetchAll(Context context, AppWidgetManager manager, int widgetId,
-                                 List<Item> items, final RowsCallback callback) {
+                                 List<Item> items, final long generation,
+                                 final RowsCallback callback) {
         final Row[] rows = new Row[Math.max(1, items.size())];
         final AtomicInteger left = new AtomicInteger(items.size());
         for (int i = 0; i < items.size(); i++) {
@@ -507,14 +541,17 @@ public class MarketWidgetProvider extends AppWidgetProvider {
             final Item item = items.get(i);
             rows[index] = Row.loading(item);
             fetch(context, item, (quotes, error) -> {
+                if (!isCurrent(widgetId, generation)) return;
                 rows[index] = rowOf(item, quotes, error);
-                cacheRows(widgetId, rows);
+                cacheRows(widgetId, rows, false);
                 try {
                     manager.notifyAppWidgetViewDataChanged(widgetId, R.id.widget_list);
                 } catch (Throwable t) {
                     Log.w(TAG, "widget row notify failed", t);
                 }
-                if (left.decrementAndGet() <= 0) callback.onDone(rows);
+                if (left.decrementAndGet() <= 0 && isCurrent(widgetId, generation)) {
+                    callback.onDone(rows);
+                }
             });
         }
     }
@@ -570,23 +607,22 @@ public class MarketWidgetProvider extends AppWidgetProvider {
         return new Row(item, true, fmtPrice(last.close),
                 String.format(Locale.US, "%+.2f%%", percent), color, null);
     }
-
     // ===== 渲染 RemoteViews =====
     private static RemoteViews baseViews(Context context, int widgetId, List<Item> items, String meta) {
         RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget_market_list);
         String title = context.getString(R.string.market_widget_title)
                 + (items.size() > 1 ? " · " + items.size() : "");
-        views.setTextViewText(R.id.widget_title, title);
         // 布局里的默认色已随深浅模式，这里按当前模式再显式覆盖一次，避免桌面端缓存旧配色
+        views.setTextViewText(R.id.widget_title, title);
         views.setTextColor(R.id.widget_title, color(context, R.color.market_widget_text));
         views.setTextColor(R.id.widget_meta, color(context, R.color.market_text_hint));
         views.setTextColor(R.id.widget_empty, color(context, R.color.market_text_hint));
-        views.setTextViewText(R.id.widget_meta, meta == null ? "" : meta);
         // 列表：挂上数据源（MarketWidgetService），点击模板负责把某一行的标的带给行情页
+        views.setTextViewText(R.id.widget_meta, meta == null ? "" : meta);
         views.setRemoteAdapter(R.id.widget_list, MarketWidgetService.adapterIntent(context, widgetId));
         views.setEmptyView(R.id.widget_list, R.id.widget_empty);
-        views.setPendingIntentTemplate(R.id.widget_list, openMarket(context, widgetId));
         // 点空白进行情页，点「刷新」只取数
+        views.setPendingIntentTemplate(R.id.widget_list, openMarket(context, widgetId));
         views.setOnClickPendingIntent(R.id.widget_root, openMarket(context, widgetId));
         views.setOnClickPendingIntent(R.id.widget_header, openMarket(context, widgetId));
         views.setOnClickPendingIntent(R.id.widget_refresh, refreshIntent(context, widgetId));
@@ -605,15 +641,15 @@ public class MarketWidgetProvider extends AppWidgetProvider {
         rowView.setTextColor(R.id.widget_row_name, color(context, R.color.market_widget_text));
         rowView.setTextColor(R.id.widget_row_symbol, color(context, R.color.market_text_hint));
         rowView.setTextColor(R.id.widget_row_price, color(context, data.color));
-        rowView.setTextColor(R.id.widget_row_change, color(context, data.color));
         // 尺寸跟着内容：只放一个标的就把字号撑大
+        rowView.setTextColor(R.id.widget_row_change, color(context, data.color));
         rowView.setTextViewTextSize(R.id.widget_row_name, TypedValue.COMPLEX_UNIT_SP, single ? 13f : 12f);
         rowView.setTextViewTextSize(R.id.widget_row_price, TypedValue.COMPLEX_UNIT_SP, single ? 20f : 15f);
         rowView.setTextViewTextSize(R.id.widget_row_change, TypedValue.COMPLEX_UNIT_SP, single ? 12f : 11f);
-        rowView.setTextViewTextSize(R.id.widget_row_symbol, TypedValue.COMPLEX_UNIT_SP, 9f);
         // 市场代码常显：标的多的时候也要能认出每个是哪个市场的代码
-        rowView.setViewVisibility(R.id.widget_row_symbol, View.VISIBLE);
         // 整行可点：跳行情页并带上这一行的标的
+        rowView.setTextViewTextSize(R.id.widget_row_symbol, TypedValue.COMPLEX_UNIT_SP, 9f);
+        rowView.setViewVisibility(R.id.widget_row_symbol, View.VISIBLE);
         Intent fill = new Intent();
         fill.putExtra(EXTRA_SOURCE, data.item.source);
         fill.putExtra(EXTRA_SYMBOL, data.item.symbol);
@@ -624,13 +660,13 @@ public class MarketWidgetProvider extends AppWidgetProvider {
 
     /** 行里那行小字：市场代码 + 市场（sh600519 · 沪 / BTCUSDT · 加密货币）；曲线部件也用它 */
     static String marketCode(Item item) {
-        String code = item.symbol == null ? "" : item.symbol.trim();
         // 名称行已经和代码一模一样时，小字只留市场标签，别把同一串代码印两遍
+        String code = item.symbol == null ? "" : item.symbol.trim();
         if (code.equalsIgnoreCase(item.title())) {
             return marketTag(code, item.source);
         }
-        String tag = marketTag(code, item.source);
         // 市场标签与名称重复时同样只出一份
+        String tag = marketTag(code, item.source);
         if (TextUtils.isEmpty(tag) || tag.equalsIgnoreCase(item.title())) return code;
         return code + " · " + tag;
     }
@@ -675,9 +711,9 @@ public class MarketWidgetProvider extends AppWidgetProvider {
      */
     private static PendingIntent openMarket(Context context, int widgetId) {
         Intent intent = new Intent(context, MarketActivity.class);
-        intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         // 列表行的标的靠 fillInIntent 补进来：Android 12+ 只有可变的模板才会收下这些 extra，
         // 模板若建成不可变，点哪一行都只会打开上次那个标的
+        intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         return PendingIntent.getActivity(context, widgetId, intent, templateFlags());
     }
 
@@ -716,7 +752,11 @@ public class MarketWidgetProvider extends AppWidgetProvider {
 
     /** 取数时间：只给时分，不再加「更新」二字（三个行情小部件放的都是右下角那一格） */
     static String now() {
-        return new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date());
+        return timeOf(System.currentTimeMillis());
+    }
+
+    static String timeOf(long millis) {
+        return new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date(millis));
     }
 
     /** 多个小部件一起刷新时，等最后一个回来再结束广播；超时兜底 force() */
@@ -724,10 +764,16 @@ public class MarketWidgetProvider extends AppWidgetProvider {
         private final PendingResult pending;
         private final AtomicInteger left;
         private final AtomicBoolean done = new AtomicBoolean(false);
+        private final Handler handler = new Handler(Looper.getMainLooper());
+        private final Runnable timeout = this::force;
 
         Batch(PendingResult pending, int count) {
             this.pending = pending;
             this.left = new AtomicInteger(count);
+        }
+
+        void schedule(long delay) {
+            handler.postDelayed(timeout, delay);
         }
 
         void tick() {
@@ -735,6 +781,7 @@ public class MarketWidgetProvider extends AppWidgetProvider {
         }
 
         void force() {
+            handler.removeCallbacks(timeout);
             if (done.compareAndSet(false, true) && pending != null) pending.finish();
         }
     }

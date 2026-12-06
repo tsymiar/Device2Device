@@ -650,10 +650,14 @@ public class SelectActivity extends AppCompatActivity implements EventHandle,
             launchFor(RequestHttpFolder, intent);
         });
         // HTTP 前台服务只在显式停止时关闭，退出页面不影响后台服务
-        findViewById(R.id.btn_http_stop).setOnClickListener(v ->
-                HttpServerService.stop(SelectActivity.this));
-        // 复制 HTTP 访问地址到剪贴板
-        findViewById(R.id.btn_http_copy).setOnClickListener(v -> copyHttpAccessUrl());
+        View httpStop = findViewById(R.id.btn_http_stop);
+        if (httpStop != null) {
+            httpStop.setOnClickListener(v -> HttpServerService.stop(SelectActivity.this));
+        }
+        View httpCopy = findViewById(R.id.btn_http_copy);
+        if (httpCopy != null) {
+            httpCopy.setOnClickListener(v -> copyHttpAccessUrl());
+        }
         findViewById(R.id.btn_clear_status).setOnClickListener(v -> clearStatusCard());
 
         // 局域网文本消息对话框（发现 + 收发都在 C++ 侧）；状态栏通知点击也走同一入口

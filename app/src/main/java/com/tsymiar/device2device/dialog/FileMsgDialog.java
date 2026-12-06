@@ -1039,7 +1039,7 @@ public class FileMsgDialog extends DialogFragment {
         } else {
             active = isBusy || isConnected;
             if (isBusy) res = R.string.file_msg_state_busy;
-            else if (isConnected) res = R.string.file_msg_state_connected;
+            else if (isConnected) res = R.string.file_msg_peer_connected;
             else res = R.string.file_msg_state_idle;
         }
         if (vDot != null) vDot.setActivated(active);

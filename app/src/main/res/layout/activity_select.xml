@@ -1,4 +1,38 @@
 <?xml version="1.0" encoding="utf-8"?>
+            <!-- 顶部快捷入口 -->
+            <!-- 分割线 -->
+            <!-- 默认折叠，点标题栏展开 -->
+                <!-- Event + Time -->
+                <!-- Event / Time 状态文字行 -->
+                <!-- 设备发现：复用局域网消息的 UDP 广播发现，只列设备，不做后续操作 -->
+                    <!-- 发现方式：局域网广播 / 蓝牙 Classic 扫描，同一套「发现设备 / end」按钮 -->
+                    <!-- 局域网发现的组播/广播目标地址，点击 discover 后显示 -->
+                    <!-- 设备列表：外层 ScrollView 负责滚动，这里直接加行，省掉 ListView 的高度测算 -->
+                <!-- KCP：server 绿框 / client 橙框 -->
+                        <!-- 对端地址与要发的消息同一行：各占一半，与上方两个按钮一一对齐，
+                             同网段另一台设备填这个就能跨机收发（服务端绑 0.0.0.0） -->
+                        <!-- KCP 状态行：start 显示，stop 收回 -->
+            <!-- 分割线 -->
+            <!-- 订阅 & 发布 -->
+            <!-- 分割线 -->
+            <!-- 文件与聊天区域 -->
+            <!-- 服务入口：会话绿 / 传输蓝 / 本地服务琥珀，停止用红 -->
+                <!-- 按钮只有 36dp 高，字体自带的 ascent/descent 留白会把文字顶得偏上，
+                     去掉才能在垂直方向居中；gravity / textAlignment 需显式声明居中，
+                     以免继承到 start 的默认样式 -->
+            <!-- 局域网文本消息：C++ 实现的设备发现 + 收发，一个实例同时是客户端和服务端 -->
+            <!-- 分割线 -->
+            <!-- 默认折叠，点标题栏展开 -->
+                <!-- 启动 / 停止 SSH 服务（服务端） -->
+                <!-- 复制连接信息 / 停止 SSH：默认隐藏，服务跑起来后才出现 -->
+                <!-- SSH 客户端：连接任意 SSH 服务器（含本应用 SSH 服务端），位于复制/停止下方 -->
+            <!-- 行情 K线（归入 Services 组） -->
+            <!-- 人物 3D 模型（归入 Services 组） -->
+            <!-- 默认折叠：内容用 ViewStub 延迟 inflate，首次展开才创建 -->
+            <!-- 分割线 -->
+            <!-- 状态信息卡片 -->
+                    <!-- hint / status 清空入口 -->
+    <!-- 底部 JNI 信息（页脚，固定底部） -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
@@ -20,7 +54,6 @@
             android:layout_height="wrap_content"
             android:orientation="vertical"
             android:padding="16dp">
-
             <!-- 顶部快捷入口 -->
             <LinearLayout
                 android:layout_width="match_parent"
@@ -80,15 +113,12 @@
                     app:chipIconVisible="false"
                     app:rippleColor="@color/colorAccent" />
             </LinearLayout>
-
             <!-- 分割线 -->
             <View
                 android:layout_width="match_parent"
                 android:layout_height="1dp"
                 android:layout_marginBottom="12dp"
                 android:background="@color/ui_divider" />
-
-            <!-- ================ 网络服务区域（可折叠） ================ -->
             <LinearLayout
                 android:id="@+id/network_header"
                 android:layout_width="match_parent"
@@ -125,7 +155,6 @@
                     android:textColor="@color/ui_accent"
                     android:textSize="12sp" />
             </LinearLayout>
-
             <!-- 默认折叠，点标题栏展开 -->
             <LinearLayout
                 android:id="@+id/network_content"
@@ -134,7 +163,6 @@
                 android:visibility="gone"
                 android:orientation="vertical"
                 android:layout_marginBottom="4dp">
-
                 <!-- Event + Time -->
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -171,7 +199,6 @@
                         app:strokeColor="@color/ui_accent"
                         app:strokeWidth="1dp" />
                 </LinearLayout>
-
                 <!-- Event / Time 状态文字行 -->
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -204,7 +231,6 @@
                         android:textColor="@color/ui_text_hint"
                         android:textSize="10sp" />
                 </LinearLayout>
-
                 <!-- 设备发现：复用局域网消息的 UDP 广播发现，只列设备，不做后续操作 -->
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -212,7 +238,6 @@
                     android:layout_marginBottom="6dp"
                     android:orientation="vertical"
                     android:padding="6dp">
-
                     <!-- 发现方式：局域网广播 / 蓝牙 Classic 扫描，同一套「发现设备 / end」按钮 -->
                     <com.google.android.material.button.MaterialButtonToggleGroup
                         android:id="@+id/tg_discover_mode"
@@ -287,7 +312,6 @@
                             app:strokeColor="@color/ui_text_hint"
                             app:strokeWidth="1dp" />
                     </LinearLayout>
-
                     <!-- 局域网发现的组播/广播目标地址，点击 discover 后显示 -->
                     <TextView
                         android:id="@+id/txt_discover_addr"
@@ -299,7 +323,6 @@
                         android:textColor="@color/ui_text_hint"
                         android:textSize="10sp"
                         android:visibility="gone" />
-
                     <!-- 设备列表：外层 ScrollView 负责滚动，这里直接加行，省掉 ListView 的高度测算 -->
                     <LinearLayout
                         android:id="@+id/ll_discover_peers"
@@ -308,7 +331,6 @@
                         android:layout_marginTop="4dp"
                         android:orientation="vertical" />
                 </LinearLayout>
-
                 <!-- KCP：server 绿框 / client 橙框 -->
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -349,13 +371,12 @@
                                 app:strokeColor="@color/ui_warn"
                                 app:strokeWidth="1dp" />
                         </LinearLayout>
-
                         <!-- 对端地址与要发的消息同一行：各占一半，与上方两个按钮一一对齐，
                              同网段另一台设备填这个就能跨机收发（服务端绑 0.0.0.0） -->
                         <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="4dp"
+                            android:layout_marginTop="2dp"
                             android:orientation="horizontal">
 
                             <EditText
@@ -372,7 +393,7 @@
                                 android:paddingStart="10dp"
                                 android:paddingEnd="10dp"
                                 android:text="@string/address"
-                                android:textColor="@color/dialog_text_primary"
+                                android:textColor="@color/ui_text"
                                 android:textSize="12sp" />
 
                             <EditText
@@ -387,7 +408,7 @@
                                 android:maxLines="1"
                                 android:paddingStart="10dp"
                                 android:paddingEnd="10dp"
-                                android:textColor="@color/dialog_text_primary"
+                                android:textColor="@color/ui_text"
                                 android:textSize="12sp" />
                         </LinearLayout>
 
@@ -396,10 +417,7 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="2dp"
-                            android:ellipsize="end"
-                            android:maxLines="1"
-                            android:text="@string/kcp_self_unknown"
-                            android:textColor="@color/hint_text"
+                            android:textColor="@color/ui_text_dim"
                             android:textSize="10sp" />
 
                         <!-- KCP 状态行：start 显示，stop 收回 -->
@@ -441,7 +459,6 @@
                 </LinearLayout>
 
             </LinearLayout>
-
             <!-- 分割线 -->
             <View
                 android:layout_width="match_parent"
@@ -449,8 +466,6 @@
                 android:layout_marginTop="4dp"
                 android:layout_marginBottom="8dp"
                 android:background="@color/ui_divider" />
-
-            <!-- ================ 高级功能区域 ================ -->
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
@@ -459,7 +474,6 @@
                 android:textColor="@color/ui_accent"
                 android:textSize="13sp"
                 android:textStyle="bold" />
-
             <!-- 订阅 & 发布 -->
             <LinearLayout
                 android:layout_width="match_parent"
@@ -490,7 +504,6 @@
                     app:backgroundTint="@color/colorAccent"
                     app:cornerRadius="20dp" />
             </LinearLayout>
-
             <!-- 分割线 -->
             <View
                 android:layout_width="match_parent"
@@ -498,7 +511,6 @@
                 android:layout_marginTop="4dp"
                 android:layout_marginBottom="12dp"
                 android:background="@color/ui_divider" />
-
             <!-- 文件与聊天区域 -->
             <TextView
                 android:layout_width="wrap_content"
@@ -508,7 +520,6 @@
                 android:textColor="@color/ui_accent"
                 android:textSize="13sp"
                 android:textStyle="bold" />
-
             <!-- 服务入口：会话绿 / 传输蓝 / 本地服务琥珀，停止用红 -->
             <LinearLayout
                 android:layout_width="match_parent"
@@ -539,6 +550,9 @@
                     app:cornerRadius="20dp"
                     app:strokeColor="@color/ui_info" />
 
+            <!-- HTTP 服务操作：复制访问地址 + 停止。
+                 服务没起来时整行隐藏（SelectActivity.showHttpState() 控制），
+                 起来了才显示 -->
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btn_http_server"
                     style="@style/Widget.MaterialComponents.Button.OutlinedButton"
@@ -552,9 +566,7 @@
                     app:strokeWidth="1dp" />
             </LinearLayout>
 
-            <!-- HTTP 服务操作：复制访问地址 + 停止。
-                 服务没起来时整行隐藏（SelectActivity.showHttpState() 控制），
-                 起来了才显示 -->
+            <!-- HTTP 服务启动后显示：复制地址 / 停止 -->
             <LinearLayout
                 android:id="@+id/ll_http_ops"
                 android:layout_width="match_parent"
@@ -562,9 +574,6 @@
                 android:orientation="horizontal"
                 android:visibility="gone">
 
-                <!-- 按钮只有 36dp 高，字体自带的 ascent/descent 留白会把文字顶得偏上，
-                     去掉才能在垂直方向居中；gravity / textAlignment 需显式声明居中，
-                     以免继承到 start 的默认样式 -->
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btn_http_copy"
                     style="@style/Widget.MaterialComponents.Button.OutlinedButton"
@@ -574,15 +583,11 @@
                     android:layout_weight="1"
                     android:enabled="false"
                     android:gravity="center"
-                    android:includeFontPadding="false"
-                    android:paddingStart="8dp"
-                    android:paddingEnd="8dp"
                     android:text="@string/http_server_copy"
                     android:textAlignment="center"
-                    android:textAllCaps="false"
-                    android:textColor="@color/ui_info"
+                    android:textColor="@color/ui_warn"
                     app:cornerRadius="20dp"
-                    app:strokeColor="@color/ui_info" />
+                    app:strokeColor="@color/ui_warn" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btn_http_stop"
@@ -593,12 +598,8 @@
                     android:layout_weight="1"
                     android:enabled="false"
                     android:gravity="center"
-                    android:includeFontPadding="false"
-                    android:paddingStart="8dp"
-                    android:paddingEnd="8dp"
                     android:text="@string/http_server_stop"
                     android:textAlignment="center"
-                    android:textAllCaps="false"
                     android:textColor="@color/ui_danger"
                     app:cornerRadius="20dp"
                     app:strokeColor="@color/ui_danger" />
@@ -616,7 +617,6 @@
                 app:cornerRadius="20dp"
                 app:strokeColor="@color/ui_accent_outline"
                 app:strokeWidth="1dp" />
-
             <!-- 分割线 -->
             <View
                 android:layout_width="match_parent"
@@ -624,8 +624,6 @@
                 android:layout_marginTop="4dp"
                 android:layout_marginBottom="12dp"
                 android:background="@color/ui_divider" />
-
-            <!-- ================ SSH 区域（可折叠，默认折叠） ================ -->
             <LinearLayout
                 android:id="@+id/ssh_header"
                 android:layout_width="match_parent"
@@ -662,7 +660,6 @@
                     android:textColor="@color/ui_accent"
                     android:textSize="12sp" />
             </LinearLayout>
-
             <!-- 默认折叠，点标题栏展开 -->
             <LinearLayout
                 android:id="@+id/ssh_content"
@@ -671,7 +668,6 @@
                 android:visibility="gone"
                 android:orientation="vertical"
                 android:layout_marginBottom="8dp">
-
                 <!-- 启动 / 停止 SSH 服务（服务端） -->
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btn_ssh_server"
@@ -683,7 +679,6 @@
                     android:textColor="@color/ui_on_fill"
                     app:backgroundTint="@color/ui_accent"
                     app:cornerRadius="20dp" />
-
                 <!-- 复制连接信息 / 停止 SSH：默认隐藏，服务跑起来后才出现 -->
                 <LinearLayout
                     android:id="@+id/ssh_actions"
@@ -718,7 +713,6 @@
                         app:cornerRadius="20dp"
                         app:strokeColor="@color/ui_danger" />
                 </LinearLayout>
-
                 <!-- SSH 客户端：连接任意 SSH 服务器（含本应用 SSH 服务端），位于复制/停止下方 -->
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btn_ssh_client"
@@ -731,7 +725,6 @@
                     app:cornerRadius="20dp"
                     app:strokeColor="@color/ui_accent" />
             </LinearLayout>
-
             <!-- 行情 K线（归入 Services 组） -->
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btn_market"
@@ -745,7 +738,6 @@
                 app:cornerRadius="20dp"
                 app:strokeColor="@color/colorAccent"
                 app:strokeWidth="1dp" />
-
             <!-- 人物 3D 模型（归入 Services 组） -->
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btn_avatar"
@@ -758,8 +750,6 @@
                 app:cornerRadius="20dp"
                 app:strokeColor="@color/ui_purple"
                 app:strokeWidth="1dp" />
-
-            <!-- ================ 游戏区域（可折叠，默认折叠） ================ -->
             <LinearLayout
                 android:id="@+id/game_header"
                 android:layout_width="match_parent"
@@ -796,7 +786,6 @@
                     android:textColor="@color/colorAccent"
                     android:textSize="12sp" />
             </LinearLayout>
-
             <!-- 默认折叠：内容用 ViewStub 延迟 inflate，首次展开才创建 -->
             <LinearLayout
                 android:id="@+id/game_content"
@@ -811,7 +800,6 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content" />
             </LinearLayout>
-
             <!-- 分割线 -->
             <View
                 android:layout_width="match_parent"
@@ -819,7 +807,6 @@
                 android:layout_marginTop="4dp"
                 android:layout_marginBottom="12dp"
                 android:background="@color/ui_divider" />
-
             <!-- 状态信息卡片 -->
             <com.google.android.material.card.MaterialCardView
                 android:layout_width="match_parent"
@@ -869,7 +856,6 @@
                         android:textSize="12sp"
                         android:textStyle="italic"
                         tools:ignore="RtlHardcoded" />
-
                     <!-- hint / status 清空入口 -->
                     <TextView
                         android:id="@+id/btn_clear_status"
@@ -891,7 +877,6 @@
         </LinearLayout>
 
     </ScrollView>
-
     <!-- 底部 JNI 信息（页脚，固定底部） -->
     <TextView
         android:id="@+id/sample_text"

@@ -54,8 +54,8 @@ public class MarketWidgetService extends RemoteViewsService {
 
         @Override
         public void onDataSetChanged() {
-            mRows = MarketWidgetProvider.rowsFor(mContext, mWidgetId);
             // 进程被回收后重新绑定时缓存是空的：补一次取数，取完 Provider 会再 notify 一次
+            mRows = MarketWidgetProvider.rowsFor(mContext, mWidgetId);
             MarketWidgetProvider.refreshIfStale(mContext, mWidgetId);
         }
 
@@ -67,13 +67,13 @@ public class MarketWidgetService extends RemoteViewsService {
         @Override
         public int getCount() {
             // 至少一行：配置还没落地时也能看到「加载中」而不是一片空白
-            return Math.max(1, mRows.size());
+            return mRows.size();
         }
 
         @Override
         public RemoteViews getViewAt(int position) {
-            MarketWidgetProvider.Row row = position < mRows.size() ? mRows.get(position) : null;
             // 只放一个标的时该行把价格撑大
+            MarketWidgetProvider.Row row = position < mRows.size() ? mRows.get(position) : null;
             return MarketWidgetProvider.rowViews(mContext, row, mRows.size() == 1);
         }
 

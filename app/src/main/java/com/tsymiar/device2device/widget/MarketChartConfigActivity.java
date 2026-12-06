@@ -50,7 +50,6 @@ import java.util.List;
  * 拿不到时退而用「本应用最近一个这类部件」的 id，别一进来就 finish 掉（那样表现为"加不上"）。
  */
 public class MarketChartConfigActivity extends AppCompatActivity {
-
     // 配色与行情页同一套（MarketPalette：日间 / 夜间），在 applyPalette() 里赋值
     private int C_BG;
     private int C_FIELD;
@@ -103,8 +102,8 @@ public class MarketChartConfigActivity extends AppCompatActivity {
         applyPalette();
         getWindow().setBackgroundDrawable(new ColorDrawable(C_BG));
 
-        mAppWidgetId = pickWidgetId();
         // 默认取消：用户直接返回时不添加小部件
+        mAppWidgetId = pickWidgetId();
         setResult(RESULT_CANCELED, resultIntent());
         List<Item> saved = MarketWidgetProvider.readItems(this, mAppWidgetId);
         mItem = saved.get(0);              // 重新配置时把上次那个标的带出来
@@ -126,18 +125,12 @@ public class MarketChartConfigActivity extends AppCompatActivity {
             int[] ids = it.getIntArrayExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS);
             if (ids != null && ids.length > 0) id = ids[0];
         }
-        if (id == AppWidgetManager.INVALID_APPWIDGET_ID) {
-            int[] ids = AppWidgetManager.getInstance(this)
-                    .getAppWidgetIds(new ComponentName(this, MarketChartWidgetProvider.class));
-            if (ids != null && ids.length > 0) id = ids[ids.length - 1];
-        }
         return id;
     }
 
     private Intent resultIntent() {
         return new Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, mAppWidgetId);
     }
-
     // ===== 界面 =====
     private View buildUi() {
         ScrollView scroll = new ScrollView(this);
@@ -179,14 +172,14 @@ public class MarketChartConfigActivity extends AppCompatActivity {
 
         row.addView(rowLabel("数据源"));
 
-        mSourceSpinner = newSpinner();
         // 与行情显示共用同一套合并类目（A股/黄金/原油...），不再把 11 个单源全列出来
+        mSourceSpinner = newSpinner();
         String[] labels = new String[QuoteSource.CATEGORIES.length];
         for (int i = 0; i < QuoteSource.CATEGORIES.length; i++) {
             labels[i] = QuoteSource.label(QuoteSource.CATEGORIES[i]);
         }
-        mSourceSpinner.setAdapter(spinnerAdapter(labels));
         // 老配置里存的是单源 id，映射到所属类目后再定位下拉项
+        mSourceSpinner.setAdapter(spinnerAdapter(labels));
         int index = Arrays.asList(QuoteSource.CATEGORIES).indexOf(QuoteSource.toCategory(mSource));
         mSourceSpinner.setSelection(Math.max(0, index), false);
         mSourceSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
@@ -196,8 +189,8 @@ public class MarketChartConfigActivity extends AppCompatActivity {
                 String source = QuoteSource.CATEGORIES[position];
                 if (source.equals(mSource)) return;
                 mSource = source;
-                mSymbolEdit.setHint(QuoteSource.symbolHint(mSource));
                 // 商品源：默认标的直接进编辑框（同行情页）；其它源只换提示语
+                mSymbolEdit.setHint(QuoteSource.symbolHint(mSource));
                 if (QuoteSource.isCommodity(mSource)) {
                     String def = QuoteSource.defaultSymbol(mSource);
                     mSymbolEdit.setText(def);
@@ -369,7 +362,6 @@ public class MarketChartConfigActivity extends AppCompatActivity {
         row.addView(ok, okLp);
         return row;
     }
-
     // ===== 添加 / 保存 =====
     private void resolveSymbol() {
         if (mSearching) return;
@@ -446,15 +438,14 @@ public class MarketChartConfigActivity extends AppCompatActivity {
             items.add(mItem);
             MarketWidgetProvider.saveItems(this, mAppWidgetId, items);
             MarketChartWidgetProvider.saveInterval(this, mAppWidgetId, mInterval);
-            setResult(RESULT_OK, resultIntent());
             // 直接渲染一次：广播在部分 ROM 上会被拦，配置完部件会一直空着
+            setResult(RESULT_OK, resultIntent());
             MarketChartWidgetProvider.refreshNow(this, mAppWidgetId);
             finish();
         } catch (Throwable t) {
             setStatus("保存失败：" + t.getClass().getSimpleName());
         }
     }
-
     // ===== 小工具（背景一律代码生成，不新增 drawable XML） =====
     /** 周期候选随数据源变化：数据源不支持的周期不提供选择，以免部件持续显示错误 */
     private void refreshIntervals() {
@@ -495,8 +486,8 @@ public class MarketChartConfigActivity extends AppCompatActivity {
         spinner.setBackground(rounded(C_FIELD, C_FIELD_STROKE));
         spinner.setPopupBackgroundDrawable(new ColorDrawable(C_FIELD));
         spinner.setMinimumHeight(dp(40));
-        spinner.setPadding(dp(6), 0, dp(6), 0);
         // layout 之后若不到 40dp 再补齐一次（Spinner 不一定认 minimumHeight）
+        spinner.setPadding(dp(6), 0, dp(6), 0);
         spinner.post(new Runnable() {
             @Override
             public void run() {

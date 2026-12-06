@@ -27,12 +27,11 @@
         <!-- 渲染类型选择（菜单项与实际渲染通道一一对应） -->
         <Spinner
             android:id="@+id/spinner"
-            style="@style/Text"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginBottom="8dp"
-            android:background="@android:drawable/btn_dropdown"
-            android:popupBackground="#EEFFFFFF" />
+            android:background="@drawable/bg_texture_spinner"
+            android:popupBackground="@drawable/bg_texture_spinner_popup" />
 
         <!-- 操作按钮 -->
         <LinearLayout

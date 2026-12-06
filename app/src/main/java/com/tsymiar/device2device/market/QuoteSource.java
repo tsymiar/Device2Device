@@ -67,7 +67,6 @@ public final class QuoteSource {
 
     /** auto 模式的尝试顺序（okx 接口在国内不可达，已移除） */
     private static final List<String> AUTO_ORDER = Arrays.asList(TENCENT, EAST, BINANCE);
-
     // ===== 行情页数据源下拉的合并类目 =====
     /** A股类目：腾讯 + 东财共用一个入口，取数按类目内顺序逐个容错回退 */
     public static final String ASTOCK = "astock";
@@ -126,7 +125,6 @@ public final class QuoteSource {
         SINGLE_REQUEST_MAX.put(EAST, 10000);
         SINGLE_REQUEST_MAX.put(BINANCE, 1000);
     }
-
     // ===== 各数据源地址（脚本 SOURCES 配置） =====
     private static final String TENCENT_KLINE = "https://ifzq.gtimg.cn/appstock/app/fqkline/get";
     private static final String TENCENT_KLINE_MIRROR = "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get";
@@ -189,7 +187,6 @@ public final class QuoteSource {
     private static final String FRANKFURTER = "https://api.frankfurter.dev/v1/";
     private static final String USDX_CURRENCIES = "EUR,JPY,GBP,CAD,SEK,CHF";
     private static final double USDX_BASE = 50.14348112;
-
     // ===== 周期映射与各源支持的周期 =====
     private static final Map<String, String> INTERVAL_ALIAS = new HashMap<>();
     private static final Map<String, Integer> MINUTE_STEP = new HashMap<>();
@@ -244,14 +241,14 @@ public final class QuoteSource {
         EAST_KLT.put("1M", 103);
 
         BINANCE_BAR.put("60m", "1h");
-
         // 1h 与 60m 同为 60 分钟，统一用 60m 表示「小时线」，避免下拉里出现重复项
         // 1Q=季线，1Y=年线，两者没有现成接口，由月线（或日线）聚合出来
         // 15m 也在列表里：MINUTE_STEP / TENCENT_MINUTE_KEY / EAST_KLT 都支持它
+
         String[] cn = {"1m", "5m", "15m", "30m", "60m", "1d", "1w", "1M", "1Q", "1Y"};
         // 新浪期货（国内/国际）只到日线；美元指数仅有东财分时，无免费日线
-        String[] futures = {"1m", "5m", "30m", "60m", "1d"};
         // 美元指数：分钟线靠分时/快照聚合，日线及以上由汇率反算（已补齐日线支持）
+        String[] futures = {"1m", "5m", "30m", "60m", "1d", "1w", "1M", "1Q", "1Y"};
         String[] usdIndex = {"1m", "5m", "15m", "30m", "60m", "1d", "1w", "1M", "1Q", "1Y"};
         SUPPORTED.put(TENCENT, cn);
         SUPPORTED.put(EAST, cn);
@@ -264,11 +261,10 @@ public final class QuoteSource {
         SUPPORTED.put(CRUDE, futures);
         SUPPORTED.put(BRENT, futures);
         SUPPORTED.put(NG, futures);
-        SUPPORTED.put(USD, usdIndex);
         // auto 用国内源的周期集合（覆盖 A股/加密/黄金的公共子集）
+        SUPPORTED.put(USD, usdIndex);
         SUPPORTED.put(AUTO, cn);
     }
-
     // ===== 标的形态识别（auto 模式据此挑源） =====
     private static final Pattern CRYPTO = Pattern.compile("^[A-Za-z0-9]{2,12}[-/]?(?:USDT|USDC|USD|BTC|ETH)$");
     private static final Pattern DOMESTIC = Pattern.compile("^(?:sh|sz|bj|hk|us|nf_|hf_|[0-9]{6})",
@@ -281,8 +277,8 @@ public final class QuoteSource {
     private static final List<Pattern> PREFIX_PATTERNS = new ArrayList<>();
     private static final List<List<String>> PREFIX_SOURCES = new ArrayList<>();
 
-    static {
         // 贵金属
+    static {
         COMMODITY_ALIASES.put("au", "AU0");
         COMMODITY_ALIASES.put("au0", "AU0");
         COMMODITY_ALIASES.put("沪金", "AU0");
@@ -303,8 +299,8 @@ public final class QuoteSource {
         COMMODITY_ALIASES.put("ag0", "AG0");
         COMMODITY_ALIASES.put("沪银", "AG0");
         COMMODITY_ALIASES.put("白银", "AG0");
-        COMMODITY_ALIASES.put("现货白银", "AG0");
         // 能源
+        COMMODITY_ALIASES.put("现货白银", "AG0");
         COMMODITY_ALIASES.put("cl", "CL");
         COMMODITY_ALIASES.put("cl0", "CL");
         COMMODITY_ALIASES.put("wti", "CL");
@@ -320,8 +316,8 @@ public final class QuoteSource {
         COMMODITY_ALIASES.put("ng", "NG");
         COMMODITY_ALIASES.put("ng0", "NG");
         COMMODITY_ALIASES.put("天然气", "NG");
-        COMMODITY_ALIASES.put("美国天然气", "NG");
         // 指数
+        COMMODITY_ALIASES.put("美国天然气", "NG");
         COMMODITY_ALIASES.put("udi", "UDI");
         COMMODITY_ALIASES.put("dxy", "UDI");
         COMMODITY_ALIASES.put("usdx", "UDI");
@@ -344,8 +340,8 @@ public final class QuoteSource {
         prefix("^(?:cl0?|wti|crude|纽约原油|美国原油|原油)", CRUDE);
         prefix("^(?:oil|brent|布伦特)", BRENT);
         prefix("^(?:ng0?|天然气)", NG);
-        prefix("^(?:udi|dxy|usdx|美元)", USD);
         // 东财 secid（1.601899）：该源默认标的就是这个格式，不认它会被判成需搜索而切不过去
+        prefix("^(?:udi|dxy|usdx|美元)", USD);
         prefix("^\\d+\\.\\d+$", EAST);
     }
 
@@ -381,7 +377,6 @@ public final class QuoteSource {
 
     private QuoteSource() {
     }
-
     // ===== 对外：实时盘口快照（市值 / 市盈率 / 换手率） =====
     public interface SnapshotCallback {
         /** 取不到快照时回传 null（代码换不出 secid、接口失败、加密货币等） */
@@ -406,8 +401,8 @@ public final class QuoteSource {
                 + "&fields=f43,f57,f58,f59,f116,f117,f162,f168,f170"
                 + "&_=" + System.currentTimeMillis();
         request(url, headersFor(EAST), body -> {
-            Snapshot snapshot = parseEastSnapshot(body);
             // 通了却没给市值也算没拿到：换腾讯那条再问一次，不留一行空的市值
+            Snapshot snapshot = parseEastSnapshot(body);
             if (snapshot == null || snapshot.totalCap <= 0d) {
                 throw new IllegalArgumentException("盘口无市值");
             }
@@ -417,8 +412,8 @@ public final class QuoteSource {
 
     private static Snapshot parseEastSnapshot(String body) throws Exception {
         JSONObject data = new JSONObject(body).optJSONObject("data");
-        if (data == null) return null;
         // 东财价量字段是整数：价格按 f59 给的小数位还原，比率类统一 /100
+        if (data == null) return null;
         double div = Math.pow(10, data.optInt("f59", 2));
         return new Snapshot(
                 data.optString("f58", ""),
@@ -453,8 +448,8 @@ public final class QuoteSource {
         int at = body.indexOf('"');
         int end = body.lastIndexOf('"');
         if (at < 0 || end <= at) return null;
-        String[] f = body.substring(at + 1, end).split("~");
         // 列数不齐时市值记 0，不丢整份盘口
+        String[] f = body.substring(at + 1, end).split("~");
         if (f.length < 40) return null;
         double price = number(f[3]);
         double prev = number(f[4]);
@@ -495,7 +490,6 @@ public final class QuoteSource {
         }
         return market + "." + s;
     }
-
     // ===== 对外：沪深京 A 股市值榜（桌面热力图小部件用） =====
     public interface CapListCallback {
         void onResult(List<CapRow> rows);
@@ -518,8 +512,8 @@ public final class QuoteSource {
     }
 
     /** 东财那条市值榜地址（现在是兜底线路） */
-    private static String eastCapUrl(int rows) {
         // po=1 倒序、fid=f20 按总市值排、fltt=2 让比率字段直接给小数
+    private static String eastCapUrl(int rows) {
         return EAST_CLIST + "?pn=1&pz=" + rows + "&po=1&np=1&fltt=2&invt=2&fid=f20"
                 + "&fs=" + Uri.encode(EAST_CLIST_FS)
                 + "&fields=f12,f13,f14,f3,f20,f21"
@@ -555,8 +549,8 @@ public final class QuoteSource {
             String name = item.optString("name", "").trim();
             String code = item.optString("code", "").trim();
             if (code.isEmpty()) code = digitsOf(symbol);
-            if (code.isEmpty() && name.isEmpty()) continue;
             // 新浪的市值单位是万元，榜单一律折成「元」，与 Snapshot 口径一致
+            if (code.isEmpty() && name.isEmpty()) continue;
             double cap = number(item.opt("mktcap")) * 1e4;
             if (cap <= 0d) cap = number(item.opt("nmc")) * 1e4;      // 总市值没给就用流通市值
             double percent = number(item.opt("changepercent"));
@@ -782,8 +776,8 @@ public final class QuoteSource {
         if (code.isEmpty() && name.isEmpty()) return null;
         double cap = number(item.opt("f20"));
         if (cap <= 0d) cap = number(item.opt("f21"));       // 总市值没给就用流通市值，热力图只要相对比例
-        double percent = number(item.opt("f3"));
         // fltt=2 没生效时东财给的是百分比×100；这些大市值票单日不可能走到 ±100%，据此兜回来
+        double percent = number(item.opt("f3"));
         if (Math.abs(percent) > 100.0) percent /= 100.0;
         String secid = code.isEmpty() ? ""
                 : (((int) number(item.opt("f13")) == 1 ? "1." : "0.") + code);
@@ -808,7 +802,6 @@ public final class QuoteSource {
             return 0.0;
         }
     }
-
     // ===== 对外：UI 用的元信息 =====
     /** 下拉标题：源名 + 覆盖范围（合并类目注明包含的源） */
     public static String label(String source) {
@@ -940,9 +933,9 @@ public final class QuoteSource {
     public static boolean accepts(String source, String symbol) {
         String text = symbol == null ? "" : symbol.trim();
         if (text.isEmpty()) return true;
-        if (isCategory(source)) {
             // 合并类目：A股类只认 A股/指数代码形态；商品类认别名/合约写法，
             // A股与加密代码都判不接 —— 选标的搜到股票时好自动切回 A股类目
+        if (isCategory(source)) {
             if (ASTOCK.equals(source)) return DOMESTIC.matcher(text).find();
             boolean domestic = DOMESTIC.matcher(text).find();
             boolean crypto = CRYPTO.matcher(text.toUpperCase(Locale.US)).matches();
@@ -982,8 +975,8 @@ public final class QuoteSource {
     /** 下拉里给人看的周期名：季/年/月/周/日给中文，分钟线与小时线保持 5m / 1h 这类写法 */
     public static String intervalLabel(String interval) {
         if (interval == null) return "";
-        switch (interval) {
             // 1m 现在是当日分时图（见 fetchIntraday），叫「分时线」才不至于让人以为是一分钟一根的蜡烛
+        switch (interval) {
             case "1m":
                 return "分时线";
             case "1Q":
@@ -1003,13 +996,11 @@ public final class QuoteSource {
                 return interval;
         }
     }
-
     // ===== 对外：取数 =====
     public static void load(String source, String symbol, String interval, int limit, Callback callback) {
         List<String> names = candidates(source, symbol);
         step(new ArrayDeque<>(names), symbol, interval, limit, callback, new ArrayList<String>());
     }
-
     // ===== 对外：当日分时 =====
     /**
      * 当日分时：今天（休市时是最近那个交易日）每分钟一个点，外加昨收 —— 那条基准线的前提。
@@ -1037,8 +1028,8 @@ public final class QuoteSource {
             return;
         }
         final String name = pending.poll();
-        final String code = normalizeSymbol(name, symbol);
         // 该数据源未取到时切换至下一个源，避免将「取不到」作为结果返回上层
+        final String code = normalizeSymbol(name, symbol);
         final Runnable next = new Runnable() {
             @Override
             public void run() {
@@ -1170,8 +1161,8 @@ public final class QuoteSource {
             String[] parts = String.valueOf(rows.opt(i)).trim().split("\\s+");
             if (parts.length < 2) continue;
             float price = (float) safe(parts[1]);
-            if (price <= 0f) continue;
             // 成交量是开盘至今的累计值，差分出来的才是该分钟的量
+            if (price <= 0f) continue;
             double volume = parts.length > 2 ? safe(parts[2]) : 0d;
             float open = previous > 0f ? previous : price;
             quotes.add(new Quote(day + " " + clockOf(parts[0]) + ":00", open,
@@ -1249,7 +1240,6 @@ public final class QuoteSource {
         if (digits.length() < 4) return text == null ? "" : text;
         return digits.substring(0, 2) + ":" + digits.substring(2, 4);
     }
-
     // ===== 对外：黄金的人民币价（元/克） =====
     /** 1 金衡盎司 = 31.1034768 克：国际金（美元/盎司）换算成元/克要除它 */
     public static final float OUNCE_GRAMS = 31.1034768f;
@@ -1275,8 +1265,8 @@ public final class QuoteSource {
     }
 
     /** 黄金归一到 AU0 / XAU / GC，非黄金返回空串 */
-    private static String goldCode(String source, String symbol) {
         // 这几个源不可能出黄金：靠前缀猜只会把 AUDIOUSDT 之类误判成金
+    private static String goldCode(String source, String symbol) {
         if (BINANCE.equals(source) || TENCENT.equals(source) || EAST.equals(source)
                 || USD.equals(source) || CRUDE.equals(source) || BRENT.equals(source)
                 || NG.equals(source)) {
@@ -1285,14 +1275,14 @@ public final class QuoteSource {
         String text = symbol == null ? "" : symbol.trim();
         String upper = text.toUpperCase(Locale.US);
         String target = COMMODITY_ALIASES.get(text.toLowerCase(Locale.US));
-        if (target == null) {
             // au2412 / xauusd 这类带后缀的写法，按前缀落到对应品种（ag 开头是白银，不是金）
+        if (target == null) {
             if (upper.startsWith("XAU")) target = "XAU";
             else if (upper.startsWith("GC")) target = "GC";
             else if (upper.startsWith("AU")) target = "AU0";
             else if (upper.startsWith("AG")) return "";
-        }
         // 代码说不清时信数据源：沪金源默认就是沪金
+        }
         if (target == null && GOLD.equals(source)) target = "AU0";
         if (target == null && XAU.equals(source)) target = "XAU";
         if (target == null && GC.equals(source)) target = "GC";
@@ -1367,7 +1357,6 @@ public final class QuoteSource {
         double cny = rates == null ? 0d : rates.optDouble("CNY", 0d);
         return cny > 3f && cny < 15f ? (float) cny : 0f;
     }
-
     // ===== 对外：标的搜索（名称 / 拼音 / 代码 -> 代码 + 中文名） =====
     /** 搜索命中的标的：code 可直接喂给 load()，name 用于主图标题 */
     public static final class Symbol {
@@ -1505,8 +1494,8 @@ public final class QuoteSource {
                     sb.append((char) Integer.parseInt(text.substring(i + 2, i + 6), 16));
                     i += 5;
                     continue;
-                } catch (Exception ignored) {
                     // 不是合法转义，按原字符处理
+                } catch (Exception ignored) {
                 }
             }
             sb.append(c);
@@ -1584,8 +1573,8 @@ public final class QuoteSource {
         }
         String name = pending.poll();
         String norm = normalizeInterval(interval);
-        if (!supports(name, norm)) {
             // 与脚本一致：周期不支持属于参数问题，auto 也不靠回退掩盖
+        if (!supports(name, norm)) {
             callback.onFailed(name + " 不支持周期 " + norm
                     + "，可用周期: " + join(Arrays.asList(intervals(name))));
             return;
@@ -1593,8 +1582,8 @@ public final class QuoteSource {
         final String code = normalizeSymbol(name, symbol);
         loadOne(name, code, norm, limit, new StepCallback() {
             @Override
-            public void onResult(List<Quote> quotes) {
                 // 出货前统一清洗一次，脏K线在这里就被丢掉，不往调用方传
+            public void onResult(List<Quote> quotes) {
                 List<Quote> tail = tail(dropFuturePoints(sanitize(quotes)), limit);
                 if (tail.isEmpty()) {
                     errors.add(name + ": 无K线数据");
@@ -1632,8 +1621,8 @@ public final class QuoteSource {
                 loadUsdIndex(interval, cb);
                 return;
             }
-            List<String> urls = buildUrls(name, code, interval, limit);
             // 季/年线：月线到手后按季度/年度合并成目标周期
+            List<String> urls = buildUrls(name, code, interval, limit);
             final boolean composed = isComposedInterval(interval);
             StepCallback sink = composed ? new StepCallback() {
                 @Override
@@ -1656,15 +1645,16 @@ public final class QuoteSource {
     /** 沪金/沪银：日线 getDailyKLine；分钟线 getFewMinLine，均为真实OHLC */
     private static void loadSinaInner(String code, String interval, StepCallback cb) {
         // 新浪只有日线与分钟线：季/年线取日线回来自己合并
-        final boolean composed = isComposedInterval(interval);
-        boolean daily = "1d".equals(interval) || composed;
+        final boolean resampled = isComposedInterval(interval)
+                || "1w".equals(interval) || "1M".equals(interval);
+        boolean daily = "1d".equals(interval) || resampled;
         String method = daily ? "getDailyKLine" : "getFewMinLine";
         String url = SINA_INNER + code + "/InnerFuturesNewService." + method + "?symbol=" + code;
         if (!daily) {
             Integer step = MINUTE_STEP.get(interval);
             url += "&type=" + (step == null ? 5 : step);
         }
-        StepCallback sink = composed ? new StepCallback() {
+        StepCallback sink = resampled ? new StepCallback() {
             @Override
             public void onResult(List<Quote> quotes) {
                 cb.onResult(resample(quotes, interval));
@@ -1686,20 +1676,33 @@ public final class QuoteSource {
             cb.onError("未知数据源 " + name);
             return;
         }
-        if ("1d".equals(interval)) {
+        final boolean resampled = isComposedInterval(interval)
+                || "1w".equals(interval) || "1M".equals(interval);
+        if ("1d".equals(interval) || resampled) {
             String url = SINA_GLOBAL + code
                     + "/GlobalFuturesService.getGlobalFuturesDailyKLine?symbol=" + code;
+            StepCallback sink = resampled ? new StepCallback() {
+                @Override
+                public void onResult(List<Quote> quotes) {
+                    cb.onResult(resample(quotes, interval));
+                }
+
+                @Override
+                public void onError(String message) {
+                    cb.onError(message);
+                }
+            } : cb;
             fetchAny(new ArrayDeque<>(Collections.singletonList(url)), sinaHeaders(),
-                    body -> parseSinaGlobal(new JSONArray(parseJsonp(body)), code), cb);
+                    body -> parseSinaGlobal(new JSONArray(parseJsonp(body)), code), sink);
             return;
-        }
         // 当日分时线：一次拿到全天每分钟价格，无需从启动开始慢慢累积
+        }
         String url = SINA_GLOBAL + code + "/GlobalFuturesService.getGlobalFuturesMinLine?symbol=" + code;
         Integer stepValue = MINUTE_STEP.get(interval);
         final int step = stepValue == null ? 5 : stepValue;
         fetchText(url, sinaHeaders(), body -> {
-            List<Tick> ticks = parseSinaMinline(parseJsonp(body), code);
             // 再补一笔最新快照，让最后一根K线跟到最新价
+            List<Tick> ticks = parseSinaMinline(parseJsonp(body), code);
             fetchText(SINA_SNAPSHOT + conf[1], sinaHeaders(), snapBody -> {
                 Tick tick = parseSinaSnapshot(snapBody);
                 if (tick != null) ticks.add(tick);
@@ -1754,8 +1757,8 @@ public final class QuoteSource {
         }, () -> cb.onError("美元指数日线接口不可用"), cb);
     }
 
-    private static List<String> buildUrls(String name, String code, String interval, int limit) {
         // 季线/年线：各源都没有现成接口，统一先取月线，再由 resample() 合并成季度/年度
+    private static List<String> buildUrls(String name, String code, String interval, int limit) {
         boolean composed = isComposedInterval(interval);
         String request = composed ? "1M" : interval;
         int rows = requestLimit(limit, name);
@@ -1777,8 +1780,8 @@ public final class QuoteSource {
             return Arrays.asList(TENCENT_KLINE + param, TENCENT_KLINE_MIRROR + param);
         }
         if (EAST.equals(name)) {
-            Integer klt = EAST_KLT.get(request);
             // fields2 须按 f51..f61 整段取，返回 CSV 才对得上列序
+            Integer klt = EAST_KLT.get(request);
             String query = "?secid=" + code
                     + "&fields1=f1,f2,f3,f4,f5,f6"
                     + "&fields2=f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61"
@@ -1810,7 +1813,6 @@ public final class QuoteSource {
         headers.put("Referer", "https://finance.sina.com.cn");
         return headers;
     }
-
     // ===== HTTP：主/镜像地址依次尝试 =====
     private static void fetchAny(Queue<String> urls, HashMap<String, String> headers,
                                  Parser parser, StepCallback cb) {
@@ -1880,7 +1882,6 @@ public final class QuoteSource {
                     }
                 });
     }
-
     // ===== 解析器：各接口 -> 统一结构 =====
     private static List<Quote> parseKline(String name, String code, String interval, String body)
             throws Exception {
@@ -1923,8 +1924,8 @@ public final class QuoteSource {
             float close = (float) row.optDouble(2, 0);
             float high = (float) row.optDouble(3, 0);
             float low = (float) row.optDouble(4, 0);
-            float vol = (float) row.optDouble(5, 0);
             // 腾讯无成交额列，退化为收盘价（脚本口径：该列仅展示用）
+            float vol = (float) row.optDouble(5, 0);
             quotes.add(new Quote(tencentTime(row.optString(0, "")), open, high, low, close, vol, close));
         }
         return quotes;
@@ -2082,13 +2083,18 @@ public final class QuoteSource {
         while (keys.hasNext()) days.add(keys.next());
         Collections.sort(days);
         List<Quote> quotes = new ArrayList<>(days.size());
+        float previousClose = 0f;
         for (String day : days) {
             JSONObject row = rates.optJSONObject(day);
             if (row == null) continue;
             float usdx = usdxFromRates(row);
             if (usdx <= 0) continue;
             // 汇率源只有收盘价一个值，四价同值（与脚本对无OHLC源的处理一致）
-            quotes.add(new Quote(day + " 00:00:00", usdx, usdx, usdx, usdx, 0f, usdx));
+            float open = previousClose > 0f ? previousClose : usdx;
+            float high = Math.max(open, usdx);
+            float low = Math.min(open, usdx);
+            quotes.add(new Quote(day + " 00:00:00", open, high, low, usdx, 0f, usdx));
+            previousClose = usdx;
         }
         if (quotes.isEmpty()) throw new IllegalArgumentException("汇率数据不完整");
         return quotes;
@@ -2133,8 +2139,8 @@ public final class QuoteSource {
             else if (yearly) key = yearKey(quote.time);
             else key = weekKey(quote.time);
             float[] bar = bars.get(key);
-            if (bar == null) {
                 // bar[4]: 区间累计换手率
+            if (bar == null) {
                 bars.put(key, new float[]{quote.open, quote.high, quote.low, quote.close,
                         quote.turnoverRate});
             } else {
@@ -2203,12 +2209,12 @@ public final class QuoteSource {
     private static final long AGGREGATOR_IDLE_MS = 20 * 60 * 1000L;
 
     /** 把分时/快照价格按 step 分钟聚合成K线（该品类没有分钟K线接口） */
-    private static List<Quote> aggregateSnapshot(String source, List<Tick> ticks, int step, String name) {
         // 行情页和桌面小部件可能同时调到这里，这张静态表的所有读写都要串行
+    private static List<Quote> aggregateSnapshot(String source, List<Tick> ticks, int step, String name) {
         synchronized (AGGREGATORS) {
-            long now = System.currentTimeMillis();
             // key 必须带上 step：只按 source 存时，1m / 5m / 15m 会共用同一个聚合器，
             // 切周期后新旧两个步长的时间戳混在一起，图上就出现串周期的点
+            long now = System.currentTimeMillis();
             String key = source + "|" + step;
             MinuteAggregator aggregator = AGGREGATORS.get(key);
             if (aggregator == null || aggregator.expired(now)) {
@@ -2299,7 +2305,6 @@ public final class QuoteSource {
             this.price = price;
         }
     }
-
     // ===== 标的与时间归一化 =====
     /** 周期写法归一化（day/d/week/hour...） */
     public static String normalizeInterval(String interval) {

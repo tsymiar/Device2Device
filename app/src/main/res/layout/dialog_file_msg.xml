@@ -19,7 +19,6 @@
     android:paddingEnd="16dp"
     android:paddingBottom="16dp">
 
-    <!-- ===== 标题栏（共用） ===== -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -48,7 +47,6 @@
             android:src="@drawable/ic_close_small" />
     </LinearLayout>
 
-    <!-- ===== 页签（点选或左右滑 ViewPager 都会切换） ===== -->
     <com.google.android.material.tabs.TabLayout
         android:id="@+id/tab_file_trans"
         android:layout_width="match_parent"
@@ -61,7 +59,6 @@
         app:tabSelectedTextColor="@color/ui_accent"
         app:tabTextColor="@color/ui_text_dim" />
 
-    <!-- ===== 状态卡片（共用）：状态行 + 速度 + 进度 ===== -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -115,14 +112,12 @@
             android:visibility="gone" />
     </LinearLayout>
 
-    <!-- ===== 两页内容：接收端 / 发送端，左右滑切换 ===== -->
     <com.tsymiar.device2device.view.WrapContentViewPager
         android:id="@+id/vp_file_trans"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:overScrollMode="never" />
 
-    <!-- ===== 日志（共用） ===== -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"

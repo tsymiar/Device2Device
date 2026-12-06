@@ -37,6 +37,7 @@ public class SamplePlayer {
     private Thread mPlayThread;
     private boolean mKeepPlaying;
     private OnCompletionListener mListener;
+    private float mSpeed = 1f;
 
     private SamplePlayer(ShortBuffer samples, int sampleRate, int channels, int numSamples) {
         mSamples = samples;
@@ -86,6 +87,11 @@ public class SamplePlayer {
         this(sf.getSamples(), sf.getSampleRate(), sf.getChannels(), sf.getNumSamples());
     }
 
+    public SamplePlayer(short[] pcm, int sampleRate, int channels) {
+        this(ShortBuffer.wrap(pcm), sampleRate, channels,
+                Math.max(0, pcm.length / Math.max(1, channels)));
+    }
+
     public void setOnCompletionListener(OnCompletionListener listener) {
         mListener = listener;
     }
@@ -97,8 +103,12 @@ public class SamplePlayer {
 
     /** 播放倍速：0.5 / 1 / 2。改的是 AudioTrack 采样速率，进度仍按源文件帧数计算 */
     public void setSpeed(float speed) {
-        float s = Math.max(0.25f, Math.min(4f, speed));
-        int rate = (int) (mSampleRate * s);
+        mSpeed = Math.max(0.25f, Math.min(4f, speed));
+        applySpeed();
+    }
+
+    private void applySpeed() {
+        int rate = (int) (mSampleRate * mSpeed);
         if (rate > 0) mAudioTrack.setPlaybackRate(rate);
     }
 
@@ -120,6 +130,7 @@ public class SamplePlayer {
 
         mKeepPlaying = true;
         mAudioTrack.flush();
+        applySpeed();
         mAudioTrack.play();
         // Setting thread feeding the audio samples to the audio hardware.
         // (Assumes mChannels = 1 or 2).

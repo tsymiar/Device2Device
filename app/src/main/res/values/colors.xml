@@ -22,7 +22,6 @@
     <color name="status_text">#00796B</color>
     <color name="card_divider">#B0BEC5</color>
 
-    <!-- ===== 行情配色（浅色） ===== -->
     <color name="market_bg">#FFFFFFFF</color>
     <color name="market_panel">#FFFFFFFF</color>
     <color name="market_panel_pressed">#FFE8EEF6</color>
@@ -59,7 +58,6 @@
     <color name="market_tooltip_text_dim">#FFCBD5E1</color>
     <color name="market_rebound">#FFC2185B</color>
 
-    <!-- ===== 局域网消息（浅色卡片） ===== -->
     <color name="lan_card">#FFFFFF</color>
     <color name="lan_panel">#FFF4F7F8</color>
     <color name="lan_stroke">#FFB0BEC5</color>
@@ -142,11 +140,17 @@
     <color name="ui_on_bubble_self">#FFFFFFFF</color>
     <color name="ui_on_bubble_self_dim">#CCFFFFFF</color>
 
-    <!-- ===== SSH 终端台配色：统一「墨青」终端色系（日间）===== -->
     <color name="ssh_panel_bg">#FFFFFFFF</color>
     <color name="ssh_output_bg">#FFEFF5F2</color>
     <color name="ssh_output_text">#FF0F3E36</color>
     <!-- 控制键：墨青浅底 pill；主操作（发送 / 连接）另用 ui_accent 实心 -->
     <color name="ssh_key_bg">#FFDFF1EC</color>
     <color name="ssh_key_text">#FF00695C</color>
+    <color name="wave_accent">#FF00796B</color>
+    <color name="wave_accent_pressed">#FF00695C</color>
+    <color name="wave_primary_dark">#FF004D40</color>
+    <color name="wave_stroke">#FFB2DFDB</color>
+    <color name="wave_preview">#FF1565C0</color>
+    <color name="market_boll_upper">#FFC2185B</color>
+    <color name="market_boll_lower">#FFC2185B</color>
 </resources>

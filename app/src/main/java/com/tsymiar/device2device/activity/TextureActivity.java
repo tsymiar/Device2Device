@@ -125,12 +125,13 @@ public class TextureActivity extends AppCompatActivity
     }
 
     protected void initViews() {
-        mAdapterAuto = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item);
-        mAdapterAuto.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        mAdapterGpu  = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item);
-        mAdapterGpu.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        mAdapterCpu  = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item);
-        mAdapterCpu.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        // 渲染面板是半透明黑底，系统 spinner 布局是深色文字，这里换成浅字的专用项布局
+        mAdapterAuto = new ArrayAdapter<>(this, R.layout.spinner_item_texture);
+        mAdapterAuto.setDropDownViewResource(R.layout.spinner_item_texture);
+        mAdapterGpu  = new ArrayAdapter<>(this, R.layout.spinner_item_texture);
+        mAdapterGpu.setDropDownViewResource(R.layout.spinner_item_texture);
+        mAdapterCpu  = new ArrayAdapter<>(this, R.layout.spinner_item_texture);
+        mAdapterCpu.setDropDownViewResource(R.layout.spinner_item_texture);
         for (String s : getResources().getStringArray(R.array.types))     mAdapterAuto.add(s);
         for (String s : getResources().getStringArray(R.array.types_gpu)) mAdapterGpu.add(s);
         for (String s : getResources().getStringArray(R.array.types_cpu)) mAdapterCpu.add(s);

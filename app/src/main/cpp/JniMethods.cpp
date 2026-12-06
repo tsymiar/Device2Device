@@ -32,6 +32,7 @@
 #include <bitmap/bitmap.h>
 #include "../jni/jniInc.h"
 #include "callback/JavaFuncCalls.h"
+#include "dsp/AudioDsp.h"
 
 extern JavaVM* g_jniJVM;
 extern std::string g_className;
@@ -132,9 +133,9 @@ struct SubscribeGuard {
 }
 
 void RecvHook(const Scadup::Message& msg)
-{
     // payload.length 才是正文长度：零长度正文时 content 是空指针，按 C 字符串拼会崩；
     // 正文里允许嵌 NUL，按 strlen 读又会短一截
+{
     const Scadup::Message::Payload& pl = msg.payload;
     const std::string body = (pl.content != nullptr && pl.length > 0)
             ? std::string(pl.content, pl.length) : std::string();
@@ -188,17 +189,17 @@ static void SubscribeTask(std::string addr, int port, uint32_t topic, Scadup::RE
  * 但不能由一串乱码悄悄变成 0，否则订阅/发布到错误的 topic 上还看不出原因）。
  */
 static bool parseTopicHex(const std::string& hex, uint32_t& topic)
-{
     // 先去首尾空白：悬浮窗里粘贴过来的值常带空格
+{
     const size_t begin = hex.find_first_not_of(" \t\r\n");
     if (begin == std::string::npos) {
         return false;
     }
     const size_t last = hex.find_last_not_of(" \t\r\n");
     std::string text = hex.substr(begin, last - begin + 1);
-
     // 认 0x / 0X 前缀：界面默认值是「0x1234」，而 strtol(…, 16) 只吃掉前导 0、从 'x' 处停下，
     // 整串就成了 0 —— 与手打的「1234」对不上，看着像「连上了但收不到」
+
     if (text.size() > 2 && text[0] == '0' && (text[1] == 'x' || text[1] == 'X')) {
         text = text.substr(2);
     }
@@ -207,8 +208,8 @@ static bool parseTopicHex(const std::string& hex, uint32_t& topic)
     }
 
     char* end = nullptr;
-    const long value = strtol(text.c_str(), &end, 16);
     // 整串都必须是十六进制数字：以前「12zz」会被当成 0x12 悄悄订上去
+    const long value = strtol(text.c_str(), &end, 16);
     if (end == text.c_str() || *end != '\0' || value < 0 || value > 0xFFFFFFFFL) {
         return false;
     }
@@ -227,7 +228,6 @@ static void PublishTask(std::string pubAddr, int pubPort, uint32_t topic, std::s
     static std::mutex s_publishMutex;
     static Scadup::Publisher s_publisher;
     std::lock_guard<std::mutex> lock(s_publishMutex);
-
     // 空正文 broker 收不到：Publisher::publish 对空串直接返回 0，什么都不发
     if (payload.empty()) {
         Message::instance().setMessage("Publish failed: payload is empty", TOAST);
@@ -241,8 +241,8 @@ static void PublishTask(std::string pubAddr, int pubPort, uint32_t topic, std::s
         return;
     }
     int stat = s_publisher.publish(topic, payload, dst);
-    if (stat < 0) {
         // 连接可能已被 broker 断开：重建连接后重试一次
+    if (stat < 0) {
         s_publisher.quit();
         ret = s_publisher.setup(pubAddr.c_str(), static_cast<unsigned short>(pubPort));
         if (ret == 0)
@@ -308,8 +308,8 @@ JNIEXPORT jint CPP_FUNC_CALL(StartSubscribe)(JNIEnv* env, jclass, jstring addr, 
         g_pubSubParam.hook = RecvHook;
     }
 
-    if (g_subscribing.exchange(true)) {
         // 上一路尚未退出，先将本路拒绝：并非失败，仅无需再启动一路
+    if (g_subscribing.exchange(true)) {
         Message::instance().setMessage("Subscribe is already running", TOAST);
         return 0;
     }
@@ -334,8 +334,8 @@ JNIEXPORT void CPP_FUNC_CALL(Publish)(JNIEnv* env, jclass, jstring topic, jstrin
                                       jstring addr, jint port, jstring target)
 {
     std::string topicHex = Jstring2Cstring(env, topic);
-    std::string payload = Jstring2Cstring(env, message);
     // target 为空表示按 topic 广播，非空时按 IP 或 ssid 单播（见 parsePublishTarget）
+    std::string payload = Jstring2Cstring(env, message);
     const std::string targetStr = (target != nullptr) ? Jstring2Cstring(env, target) : "";
 
     uint32_t iTopic = 0;
@@ -347,9 +347,9 @@ JNIEXPORT void CPP_FUNC_CALL(Publish)(JNIEnv* env, jclass, jstring topic, jstrin
     std::string pubAddr;
     int pubPort;
     {
-        std::lock_guard<std::mutex> lock(g_paramMutex);
         // 发布框里填的地址优先，订阅时留下的那份只作兜底：否则先订阅过一次之后，
         // 再改发布框的地址永远不生效，包还是发到上一台上
+        std::lock_guard<std::mutex> lock(g_paramMutex);
         pubAddr = Jstring2Cstring(env, addr);
         pubPort = (pubAddr.empty() || port <= 0) ? 0 : port;
         if (pubAddr.empty() || pubPort <= 0) {
@@ -425,8 +425,8 @@ JNIEXPORT jint JNICALL CPP_FUNC_VIEW(updateEglSurface)(JNIEnv* env, jclass, jobj
             LOGE("GetShaderProgram failed while [updateEglSurface]");
             EglGpuRender::CloseGLSurface();
             return -2;
-        }
         // FrameRender 通过 EGL2.glProgram 持有着色器程序，未赋值时 glUseProgram(0) 不会绘制任何内容
+        }
         EGL2.glProgram = program;
         EglTexture::SetTextureBuffers(program);
         if (EGL2.width == 0 || EGL2.height == 0) {
@@ -434,8 +434,8 @@ JNIEXPORT jint JNICALL CPP_FUNC_VIEW(updateEglSurface)(JNIEnv* env, jclass, jobj
             EglGpuRender::CloseGLSurface();
             return -4;
         }
-        LOGD("OpenGL rendering initialized WxH = (%u, %u)", EGL2.width, EGL2.height);
         // 一帧 I420 是 w*h*1.5 字节，切片按这个来，回调里取 U/V 才不越过缓冲末尾
+        LOGD("OpenGL rendering initialized WxH = (%u, %u)", EGL2.width, EGL2.height);
         size_t frameSize = (size_t) EGL2.width * EGL2.height * 3 / 2;
         int state = FileUtils::ReadBinaryFile(g_filename, frameSize, EglGpuRender::FrameRender);
         EglGpuRender::CloseGLSurface();
@@ -467,8 +467,8 @@ JNIEXPORT jint JNICALL CPP_FUNC_VIEW(updateEglTexture)(JNIEnv* env, jclass, jobj
 JNIEXPORT jint JNICALL CPP_FUNC_VIEW(updateCpuTexture)(JNIEnv* env, jclass, jobject texture, jint item)
 {
     switch (item) {
-    case 0:
         // 这一档没有实现
+    case 0:
         return -1;
     case 3: {
         if (CpuRenderView::setupSurfaceView(env, texture) <= 0) {
@@ -521,8 +521,8 @@ JNIEXPORT jint JNICALL CPP_FUNC_VIEW(updateCpuSurface)(JNIEnv* env, jclass, jobj
         return -2;
     }
     LOGD("CPU surface rendering initialized(%d, %d)", g_height, g_width);
-    CpuRenderView::setDisplaySize(g_height, g_width);
     // 窗口是 RGBA8888，切片按 w*h*4 字节来，一帧才铺满整屏
+    CpuRenderView::setDisplaySize(g_height, g_width);
     int state = FileUtils::ReadBinaryFile(g_filename, (size_t) g_width * g_height * 4,
                                           CpuRenderView::drawSurface);
     CpuRenderView::releaseSurfaceView(env);
@@ -547,12 +547,11 @@ JNIEXPORT jlong JNICALL CPP_FUNC_TIME(getBootTimestamp)(JNIEnv*, jclass)
 
 static int g_msgLen = 6;
 static int g_udpPort = 8899;
-
 // 文件传输
 static FileMsgSocket* g_fileMsg = nullptr;
-static std::mutex g_fileTransMutex;
 // 只保护「取消调用」与「销毁引擎实例」的并发：postLocalFile 会持 g_fileTransMutex
 // 阻塞整段传输，取消绝不能等那把锁，否则分片边界永远等不到取消。
+static std::mutex g_fileTransMutex;
 static std::mutex g_fileCancelMutex;
 /**
  * 换出并异步销毁引擎。
@@ -562,9 +561,9 @@ static std::mutex g_fileCancelMutex;
  */
 static void releaseFileMsg() {
     FileMsgSocket* old = nullptr;
-    {
         // 与 cancelFileTransfer() 共用这把锁：保证它不会在指针换出后还拿着旧对象
         // 调 cancelTransfer()，否则异步析构会踩到已释放内存。
+    {
         std::lock_guard<std::mutex> lock(g_fileCancelMutex);
         old = g_fileMsg;
         g_fileMsg = nullptr;
@@ -574,18 +573,17 @@ static void releaseFileMsg() {
     std::thread([old]() {
         delete old;
     }).detach();
-}
 // 接收落盘路径缓存：applySavePath() 通常先于 start/connect 调用，
 // 那时 g_fileMsg 还没创建，所以先把路径存在这里，建好实例再套用（否则会落到 "./"）。
+}
 static std::string g_fileSavePath;
-static std::atomic<bool> g_fileBackoffEnabled(false);
 // LAN 广播开关：默认开，随引擎实例下发（Server 页可关，运行中拨动即时生效）
+static std::atomic<bool> g_fileBackoffEnabled(false);
 static std::atomic<bool> g_fileDiscoveryEnabled(true);
 
 void FileMsgProgressCallback(uint64_t current, uint64_t total,
                              const std::string& status, uint8_t event);
 extern int JVM_Attach();
-
 // 拉取回退：native 线程调 Java 查路径，文件仍由 native 打开
 static std::string resolvePullPathFromJava(const std::string& name) {
     int attached = JVM_Attach();
@@ -620,7 +618,6 @@ static std::string resolvePullPathFromJava(const std::string& name) {
     if (attached == 1) g_jniJVM->DetachCurrentThread();
     return result;
 }
-
 // 新建引擎时把缓存的落盘路径 / 退避开关一并套上，避免各处重复
 static FileMsgSocket* newFileMsg() {
     FileMsgSocket* p = new FileMsgSocket();
@@ -646,6 +643,53 @@ JNIEXPORT jint JNICALL CPP_FUNC_FILE(convertAudioFiles)(JNIEnv* env, jclass, jst
     return stat;
 }
 
+JNIEXPORT jboolean JNICALL CPP_FUNC_FILE(processPcm)(JNIEnv* env, jclass, jstring path,
+                                                     jint sampleRate, jint channels,
+                                                     jboolean denoise, jfloat strength,
+                                                     jboolean removeRepeat, jfloat repeatStrength,
+                                                     jint filterType, jint cutoffHz,
+                                                     jboolean enhanceVoice, jfloat voiceStrength,
+                                                     jboolean removeHighFreqRepeat,
+                                                     jfloat highFreqRepeatStrength,
+                                                     jboolean adjustGain, jfloat gainFactor,
+                                                     jobject callback)
+{
+    std::string source = Jstring2Cstring(env, path);
+    if (source.empty()) return JNI_FALSE;
+
+    jmethodID onProgress = nullptr;
+    if (callback != nullptr) {
+        jclass callbackClass = env->GetObjectClass(callback);
+        if (callbackClass == nullptr) return JNI_FALSE;
+        onProgress = env->GetMethodID(callbackClass, "onProgress", "(D)Z");
+        if (onProgress == nullptr) return JNI_FALSE;
+    }
+
+    AudioDsp::ProgressCallback progress;
+    if (onProgress != nullptr) {
+        progress = [env, callback, onProgress](double fraction) -> bool {
+            if (env->ExceptionCheck()) return false;
+            return env->CallBooleanMethod(callback, onProgress,
+                                          static_cast<jdouble>(fraction)) == JNI_TRUE;
+        };
+    }
+
+    try {
+        bool ok = AudioDsp::processPcm(source, sampleRate, channels,
+                                       denoise == JNI_TRUE, strength,
+                                       removeRepeat == JNI_TRUE, repeatStrength,
+                                       filterType, cutoffHz,
+                                       enhanceVoice == JNI_TRUE, voiceStrength,
+                                       removeHighFreqRepeat == JNI_TRUE,
+                                       highFreqRepeatStrength,
+                                       adjustGain == JNI_TRUE, gainFactor, progress);
+        return ok ? JNI_TRUE : JNI_FALSE;
+    } catch (...) {
+        LOGE("processPcm failed for '%s'", source.c_str());
+        return JNI_FALSE;
+    }
+}
+
 JNIEXPORT jint JNICALL CPP_FUNC_NETWORK(sendUdpData)(JNIEnv* env, jclass, jstring text, jint len)
 {
     std::string txt = Jstring2Cstring(env, text);
@@ -666,8 +710,8 @@ JNIEXPORT jint JNICALL CPP_FUNC_NETWORK(sendUdpData)(JNIEnv* env, jclass, jstrin
 
 void callback(char* data)
 {
-    if (data[0] != '\0') {
         // 收到的数据仍走 UDP_SERVER：Java 侧按「第一条是启动状态、之后是收到的数据」分开显示
+    if (data[0] != '\0') {
         Message::instance().setMessage(data, UDP_SERVER);
     }
 }
@@ -702,7 +746,6 @@ int tcp_callback(uint8_t* data, size_t size)
     (void)size;
     return 0;
 }
-
 // TCP server control state
 static std::atomic<TcpSocket*> g_tcpServer{nullptr};
 static std::thread*            g_tcpThread = nullptr;
@@ -711,7 +754,6 @@ static std::mutex               g_tcpMutex;
 JNIEXPORT jint JNICALL CPP_FUNC_NETWORK(startTcpServer)(JNIEnv*, jclass, jint port)
 {
     std::lock_guard<std::mutex> lock(g_tcpMutex);
-
     // Clean up previous thread handle if server exited naturally
     if (g_tcpThread != nullptr && !g_tcpThread->joinable()) {
         delete g_tcpThread;
@@ -750,10 +792,8 @@ JNIEXPORT jint JNICALL CPP_FUNC_NETWORK(stopTcpServer)(JNIEnv*, jclass)
         Message::instance().setMessage("TCP server not running", TOAST);
         return -1;
     }
-
     // Signal the accept() loop to exit
     tcp->Finish();
-
     // Self-connect to unblock accept()
     int fd = ::socket(AF_INET, SOCK_STREAM, 0);
     if (fd >= 0) {
@@ -764,7 +804,6 @@ JNIEXPORT jint JNICALL CPP_FUNC_NETWORK(stopTcpServer)(JNIEnv*, jclass)
         ::connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr));
         ::close(fd);
     }
-
     // Wait for the server thread to finish
     {
         std::unique_lock<std::mutex> lock(g_tcpMutex);
@@ -779,7 +818,6 @@ JNIEXPORT jint JNICALL CPP_FUNC_NETWORK(stopTcpServer)(JNIEnv*, jclass)
 
     return 0;
 }
-
 // ============ KCP 服务端 / 客户端控制状态 ============
 static std::mutex   g_kcpMutex;
 static KcpSocket* g_kcpServer = nullptr;
@@ -846,8 +884,8 @@ JNIEXPORT jint JNICALL CPP_FUNC_NETWORK(startKcpServer)(JNIEnv*, jclass, jint po
         return ret;
     }
     sock->setRecvCallback(KcpServerRecv, nullptr);
-    g_kcpServer = sock;
     // 循环线程只负责跑 KCP 状态机，退出后再由 stopKcpServer() 统一回收对象
+    g_kcpServer = sock;
     g_kcpServerThread = new std::thread([sock]() -> void {
         sock->startServer();
         });
@@ -899,8 +937,8 @@ JNIEXPORT jint JNICALL CPP_FUNC_NETWORK(startKcpClient)(JNIEnv* env, jclass, jst
         Message::instance().setMessage(err, KCP_CLIENT);
         delete sock;
         return ret;
-    }
     // 客户端只关心自己发出去的包什么时候被回射回来，所以挂的是 echo 回调
+    }
     sock->setEchoCallback(KcpClientEcho, nullptr);
     g_kcpClient = sock;
     g_kcpClientThread = new std::thread([sock]() -> void {
@@ -967,14 +1005,13 @@ JNIEXPORT jint JNICALL CPP_FUNC_NETWORK(sendKcpData)(JNIEnv* env, jclass, jstrin
     LOGI("sendKcpData %d bytes ret=%d sn=%u\n", size, ret, sock->lastSn());
     return ret;
 }
-
 // ============ 文件传输 JNI 实现 ============
 
 void FileMsgProgressCallback(uint64_t current, uint64_t total, const std::string& status,
                              uint8_t event)
-{
     // 限频：最多每 100ms 推送一次进度，避免刷爆消息队列；
     // 带事件码的状态消息（连接/开始/完成/取消/断开）一律立即推送。
+{
     static auto lastTime = std::chrono::steady_clock::now();
     auto now = std::chrono::steady_clock::now();
     auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - lastTime).count();
@@ -983,9 +1020,9 @@ void FileMsgProgressCallback(uint64_t current, uint64_t total, const std::string
         return;
     }
     lastTime = now;
-
     // 格式 "status[|落盘路径]|current|total|event"：末段是事件码，
     // Java 侧按事件判定状态，不再靠解析状态字符串。
+
     std::string msg = status + "|" + std::to_string(current) + "|" + std::to_string(total)
         + "|" + std::to_string((int)event);
     Message::instance().setMessage(msg, FILE_PROGRESS);
@@ -1054,9 +1091,9 @@ JNIEXPORT jint JNICALL CPP_FUNC_NETWORK(postLocalFile)(JNIEnv* env, jclass, jstr
     Message::instance().setMessage("File send complete: " + path, MSG_STAT);
     return 0;
 }
-
 // 取消当前发送 / 拉取：绝不能拿 g_fileTransMutex（postLocalFile 整段传输都持有它），
 // 否则取消要等发送结束才生效，分片边界永远等不到。
+
 JNIEXPORT void JNICALL CPP_FUNC_NETWORK(cancelFileTransfer)(JNIEnv*, jclass)
 {
     std::lock_guard<std::mutex> lock(g_fileCancelMutex);
@@ -1088,8 +1125,8 @@ JNIEXPORT jint JNICALL CPP_FUNC_NETWORK(requestFile)(JNIEnv* env, jclass, jstrin
 {
     std::string address = Jstring2Cstring(env, ip);
     std::string name = Jstring2Cstring(env, fileName);
-    std::lock_guard<std::mutex> lock(g_fileTransMutex);
     // 拉取自带连接流程（Mac/Transfer 一致）：不必先点 Connect
+    std::lock_guard<std::mutex> lock(g_fileTransMutex);
     if (g_fileMsg == nullptr) {
         g_fileMsg = newFileMsg();
     }
@@ -1136,9 +1173,7 @@ JNIEXPORT jint JNICALL CPP_FUNC_NETWORK(getFileMsgClientCount)(JNIEnv*, jclass)
     std::lock_guard<std::mutex> lock(g_fileTransMutex);
     return g_fileMsg != nullptr ? g_fileMsg->getClientCount() : 0;
 }
-
 // ============ 文件传输的 LAN 自动发现 ============
-
 // 发现监听独占一个引擎：Connect / Stop Server 换出 g_fileMsg 时不会顺手销毁监听线程
 static FileMsgSocket* g_fileDiscoveryEngine = nullptr;
 static std::shared_ptr<std::atomic<bool>> g_fileDiscoveryToken;
@@ -1151,7 +1186,6 @@ static uint64_t systemNowMs()
     return (uint64_t)std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::system_clock::now().time_since_epoch()).count();
 }
-
 // 引擎在任意线程回调：快照有变化才推给 Java，避免每个信标都刷一次列表
 static void FilePeerDiscovered(const std::string& ip, unsigned short port)
 {
@@ -1162,8 +1196,8 @@ static void FilePeerDiscovered(const std::string& ip, unsigned short port)
         g_filePeers[ip + ":" + std::to_string(port)] = now;
 
         std::string list;
-        for (auto it = g_filePeers.begin(); it != g_filePeers.end();) {
             // 本端 1s 一轮、Mac 3s 一轮：8s 没再听到（Mac 也够丢两轮）就当成下线
+        for (auto it = g_filePeers.begin(); it != g_filePeers.end();) {
             if (now > it->second + 8000) {
                 it = g_filePeers.erase(it);
                 continue;
@@ -1171,8 +1205,8 @@ static void FilePeerDiscovered(const std::string& ip, unsigned short port)
             if (!list.empty()) list += ';';
             list += it->first;
             ++it;
-        }
         // 空消息会被 getMessage() 当成"没有消息"丢掉，所以空快照用 "NONE" 占位
+        }
         if (list.empty()) list = "NONE";
         if (list == g_filePeersSnapshot) return;
         g_filePeersSnapshot = list;
@@ -1182,8 +1216,8 @@ static void FilePeerDiscovered(const std::string& ip, unsigned short port)
 }
 
 JNIEXPORT void JNICALL CPP_FUNC_NETWORK(setFileDiscoveryEnabled)(JNIEnv*, jclass, jboolean enabled)
-{
     // 只用取消锁做指针保护：传输中 g_fileTransMutex 会被持有整段，用它会拖到传完才生效
+{
     g_fileDiscoveryEnabled.store(enabled == JNI_TRUE);
     std::lock_guard<std::mutex> lock(g_fileCancelMutex);
     if (g_fileMsg != nullptr) {
@@ -1278,7 +1312,6 @@ JNIEXPORT jstring JNICALL CPP_FUNC_NETWORK(getFileDiscoverPeers)(JNIEnv* env, jc
     }
     return env->NewStringUTF(snapshot.empty() ? "NONE" : snapshot.c_str());
 }
-
 // ============ 局域网文本消息（发现 + 收发，全部在 C++ 侧） ============
 
 static std::mutex g_lanMutex;
@@ -1305,9 +1338,9 @@ JNIEXPORT void JNICALL CPP_FUNC_NETWORK(stopLanMessenger)(JNIEnv*, jclass)
 
 JNIEXPORT void JNICALL CPP_FUNC_NETWORK(setLanDiscoveryPort)(JNIEnv*, jclass, jint port)
 {
-    std::lock_guard<std::mutex> lock(g_lanMutex);
     // 发现与收发各占一个端口：收发是 39000 的 KCP 会话，发现是 39001 的广播，
     // 两者互不相干，改发现端口不会动到收发
+    std::lock_guard<std::mutex> lock(g_lanMutex);
     LanMessenger::instance().setDiscoveryPort(port);
 }
 
@@ -1325,15 +1358,15 @@ JNIEXPORT jint JNICALL CPP_FUNC_NETWORK(sendLanMessage)(JNIEnv* env, jclass,
     std::string body = Jstring2Cstring(env, text);
     if (address.empty() || port <= 0 || body.empty()) {
         return -1;
-    }
     // 和 stopLanMessenger() 共用一把锁：否则消息可能在 stop() 清空 outbox 之后才入队，
     // 残留到下轮 start() 被误发出去
+    }
     std::lock_guard<std::mutex> lock(g_lanMutex);
     if (!LanMessenger::instance().isRunning()) {
         return -2;
-    }
     // sendText() 只入队 + 发一条 SENDING 事件，publish 由 LanMessenger 自己的发送线程做，
     // 所以这里不会卡住调用方
+    }
     return LanMessenger::instance().sendText(address, port, body);
 }
 
@@ -1348,8 +1381,8 @@ JNIEXPORT jint JNICALL CPP_FUNC_NETWORK(sendLanImage)(JNIEnv* env, jclass,
     std::lock_guard<std::mutex> lock(g_lanMutex);
     if (!LanMessenger::instance().isRunning()) {
         return -2;
-    }
     // 超过 LAN_MAX_IMAGE_CHARS 会返回 -4
+    }
     return LanMessenger::instance().sendImage(address, port, body);
 }
 

@@ -59,7 +59,6 @@ import java.util.List;
  * - 内容是滚动的、「添加到桌面」固定在底部，标的多的时候按钮不会被挤出屏幕。
  */
 public class MarketWidgetConfigActivity extends AppCompatActivity {
-
     // 配色与行情页同一套（MarketPalette：日间 / 夜间），在 applyPalette() 里赋值
     private int C_BG;
     private int C_FIELD;
@@ -110,10 +109,10 @@ public class MarketWidgetConfigActivity extends AppCompatActivity {
         applyPalette();
         getWindow().setBackgroundDrawable(new ColorDrawable(C_BG));
 
-        mAppWidgetId = pickWidgetId();
         // 默认取消：用户直接返回时不添加小部件
-        setResult(RESULT_CANCELED, resultIntent());
         // 已有配置（重新配置时）直接带出来，可继续增删；老配置里存过的重复条目顺手合并
+        mAppWidgetId = pickWidgetId();
+        setResult(RESULT_CANCELED, resultIntent());
         mItems.addAll(MarketWidgetProvider.readItems(this, mAppWidgetId));
         dedupeItems();
         if (!mItems.isEmpty()) mSource = mItems.get(0).source;
@@ -133,40 +132,33 @@ public class MarketWidgetConfigActivity extends AppCompatActivity {
             int[] ids = it.getIntArrayExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS);
             if (ids != null && ids.length > 0) id = ids[0];
         }
-        if (id == AppWidgetManager.INVALID_APPWIDGET_ID) {
-            int[] ids = AppWidgetManager.getInstance(this)
-                    .getAppWidgetIds(new ComponentName(this, MarketWidgetProvider.class));
-            if (ids != null && ids.length > 0) id = ids[ids.length - 1];
-        }
         return id;
     }
 
     private Intent resultIntent() {
         return new Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, mAppWidgetId);
     }
-
     // ===== 界面：内容可滚动，「添加到桌面」固定在底部 =====
-    private View buildUi() {
         // 整页包一层 ScrollView 兜底：列表高度写死（见 listHeight()）后，屏矮 / 字号大时
         // 可能放不下，这时靠滚动补齐，而不是把某一块压扁、让内容溢出盖住下面的控件
+    private View buildUi() {
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
-
         // 整页不铺底色：顶部和输入框下面空出来的地方就透出窗口底色（见 onCreate 里的
         // setBackgroundDrawable），只有卡片 / 输入框 / 按钮这些实体控件才有自己的底色
+
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(16), dp(12), dp(16), dp(16));
         scroll.addView(root);
-
         // 上：标题 / 说明 / 数据源 / 输入框+添加 —— 这一块不参与滚动。
         // 整页若是一个 ScrollView，标的一多列表把页面撑长，输入框和「添加」就被挤出可视区了。
         // 同样不铺底色，也不加 elevation：阴影会正好落在它和列表之间那条间隙上，
         // 看着就像列表顶部压住了输入框（布局上并没有重叠，是阴影的锅）
+
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.VERTICAL);
-
         // 页面标题省掉（ActionBar 上已经有「行情小部件设置」），说明文字直接顶到上面
         TextView hint = new TextView(this);
         hint.setText(getString(R.string.hint_widget_symbols)
@@ -180,16 +172,16 @@ public class MarketWidgetConfigActivity extends AppCompatActivity {
         header.addView(buildSymbolRow());
         root.addView(header, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
         // 状态提示放在输入区和卡片之间：回执出现时顺手把这块空白用上，
         // 没回执时整行收掉（见 setStatus()），间距回到下面的紧凑值
-        root.addView(buildStatus());
 
+        root.addView(buildStatus());
         // 下：已选标的用 weight 占满剩余高度，标的多就卡片里自己滚，
         // 滚多少都不会动到上面的输入区；「取消 / 添加到桌面」也自然贴底。
+
         LinearLayout.LayoutParams listHostLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
         // 状态行自己带上下留白，这里只留一点间距，整页更紧凑
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
         listHostLp.setMargins(0, dp(12), 0, 0);
         root.addView(buildListSection(), listHostLp);
 
@@ -203,9 +195,9 @@ public class MarketWidgetConfigActivity extends AppCompatActivity {
 
     private View buildSourceRow() {
         LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
         // 同 buildSymbolRow：不用 CENTER_VERTICAL，避免以后加垂直 margin 时再次错位
         // 也不裁子控件：行高一旦小于内容（系统字号放大时）就把下沿切掉一小条
+        row.setOrientation(LinearLayout.HORIZONTAL);
         row.setClipChildren(false);
         row.setClipToPadding(false);
 
@@ -221,8 +213,8 @@ public class MarketWidgetConfigActivity extends AppCompatActivity {
 
         mSourceSpinner = new AppCompatSpinner(this);
         mSourceSpinner.setBackground(rounded(C_FIELD, C_FIELD_STROKE));
-        mSourceSpinner.setPopupBackgroundDrawable(new ColorDrawable(C_FIELD));
         // 与行情显示共用同一套合并类目（A股/黄金/原油...），不再把 11 个单源全列出来
+        mSourceSpinner.setPopupBackgroundDrawable(new ColorDrawable(C_FIELD));
         String[] labels = new String[QuoteSource.CATEGORIES.length];
         for (int i = 0; i < QuoteSource.CATEGORIES.length; i++) {
             labels[i] = QuoteSource.label(QuoteSource.CATEGORIES[i]);
@@ -230,8 +222,8 @@ public class MarketWidgetConfigActivity extends AppCompatActivity {
         ArrayAdapter<String> adapter = new ArrayAdapter<>(this,
                 R.layout.item_market_spinner_selected, labels);
         adapter.setDropDownViewResource(R.layout.item_market_spinner);
-        mSourceSpinner.setAdapter(adapter);
         // 老配置里存的是单源 id，映射到所属类目后再定位下拉项
+        mSourceSpinner.setAdapter(adapter);
         int index = Arrays.asList(QuoteSource.CATEGORIES).indexOf(QuoteSource.toCategory(mSource));
         mSourceSpinner.setSelection(Math.max(0, index), false);
         mSourceSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
@@ -239,8 +231,8 @@ public class MarketWidgetConfigActivity extends AppCompatActivity {
             public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
                 if (position < 0 || position >= QuoteSource.CATEGORIES.length) return;
                 mSource = QuoteSource.CATEGORIES[position];
-                mSymbolEdit.setHint(QuoteSource.symbolHint(mSource));
                 // 商品源：默认标的直接进编辑框（同行情页）；其它源只换提示语，不覆盖已填内容
+                mSymbolEdit.setHint(QuoteSource.symbolHint(mSource));
                 if (QuoteSource.isCommodity(mSource)) {
                     String def = QuoteSource.defaultSymbol(mSource);
                     mSymbolEdit.setText(def);
@@ -251,19 +243,19 @@ public class MarketWidgetConfigActivity extends AppCompatActivity {
             @Override
             public void onNothingSelected(AdapterView<?> parent) {
             }
-        });
         // 整页按紧凑排版：输入类控件和底部按钮统一 40dp（50/52 偏高，屏小的时候挤）。
         // 40dp 是「下限」而不是死值：系统字号放大后，收起态那行文字（见
         // item_market_spinner_selected）会顶满内容区、下沿被切掉一小条，所以高度按内容量，
         // item 里同时去掉字体自带留白，保证 40dp 装得下；行也不裁子控件，双保险。
+        });
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         lp.setMargins(dp(10), 0, 0, 0);
         mSourceSpinner.setMinimumHeight(dp(40));
         mSourceSpinner.setPadding(dp(6), 0, dp(6), 0);
-        row.addView(mSourceSpinner, lp);
         // layout 之后若不到 40dp 再补齐一次（Spinner 不一定认 minimumHeight）；
         // 内容本来就高于 40dp 时不做任何事，让它继续长高，绝不再把下沿切掉
+        row.addView(mSourceSpinner, lp);
         mSourceSpinner.post(new Runnable() {
             @Override
             public void run() {
@@ -285,11 +277,11 @@ public class MarketWidgetConfigActivity extends AppCompatActivity {
 
     private View buildSymbolRow() {
         LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
         // 别设 CENTER_VERTICAL：居中会把子控件的 topMargin 也算进去，
         // 行高 50dp、控件 40dp + topMargin 10dp 时控件被放到 15dp 处，
         // 底部 5dp 超出行界被 clipChildren 裁掉 —— 就是「下边缘缺一小条」的元凶。
         // 不设 gravity（默认 top）+ topMargin，控件正好落在 10~50dp，完整贴合。
+        row.setOrientation(LinearLayout.HORIZONTAL);
 
         mSymbolEdit = new EditText(this);
         mSymbolEdit.setBackground(rounded(C_FIELD, C_FIELD_STROKE));
@@ -298,9 +290,9 @@ public class MarketWidgetConfigActivity extends AppCompatActivity {
         mSymbolEdit.setTextColor(C_TEXT);
         mSymbolEdit.setHintTextColor(C_EDIT_HINT);
         mSymbolEdit.setTextSize(14);
-        mSymbolEdit.setPadding(dp(10), dp(8), dp(10), dp(8));
         // 显式垂直居中 + 去掉字体自带的额外留白：不然 14sp 在系统字体放大时会顶满
         // 内容区，汉字下沿和光标底部会先被切掉
+        mSymbolEdit.setPadding(dp(10), dp(8), dp(10), dp(8));
         mSymbolEdit.setGravity(Gravity.CENTER_VERTICAL);
         mSymbolEdit.setIncludeFontPadding(false);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(40), 1f);
@@ -325,11 +317,11 @@ public class MarketWidgetConfigActivity extends AppCompatActivity {
 
     private View buildListSection() {
         LinearLayout section = new LinearLayout(this);
-        section.setOrientation(LinearLayout.VERTICAL);
         // 高度与上边距由 buildUi() 给（listHeight() + 44dp），这里只管排内容
+        section.setOrientation(LinearLayout.VERTICAL);
         section.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         // 整块做成描边卡片：和上面的输入区有明确分界，行也只在卡片里滚动，不会越界
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         section.setBackground(rounded(C_BG, C_FIELD_STROKE));
         section.setPadding(dp(8), dp(8), dp(8), dp(8));
 
@@ -341,17 +333,17 @@ public class MarketWidgetConfigActivity extends AppCompatActivity {
 
         mList = new RecyclerView(this);
         mList.setLayoutManager(new LinearLayoutManager(this));
-        mList.setOverScrollMode(View.OVER_SCROLL_NEVER);
         // 外面是 ScrollView：按在列表上先把竖向手势锁给列表，别让页面跟着滚
+        mList.setOverScrollMode(View.OVER_SCROLL_NEVER);
         mList.setOnTouchListener((v, event) -> {
             int action = event.getActionMasked();
             if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_MOVE) {
                 disallowScrollFrom(v);
             }
             return false;      // 事件照常交给 RecyclerView 自己处理
-        });
         // 占满 section 剩下的高度并自己滚：LinearLayout 里 weight 才撑得起，
         // 用 LinearLayout.LayoutParams（RecyclerView.LayoutParams 的 margin 会在转换时丢掉）
+        });
         LinearLayout.LayoutParams listLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
         listLp.setMargins(0, dp(8), 0, dp(8));
@@ -400,7 +392,6 @@ public class MarketWidgetConfigActivity extends AppCompatActivity {
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             rowLp.setMargins(0, 0, 0, dp(6));
             row.setLayoutParams(rowLp);
-
             // 拖动手柄：40dp 高，和输入框同一档，按下就开始拖
             TextView handle = new TextView(parent.getContext());
             handle.setText(R.string.drag_handle);
@@ -494,8 +485,8 @@ public class MarketWidgetConfigActivity extends AppCompatActivity {
                               @NonNull RecyclerView.ViewHolder target) {
             int from = viewHolder.getAdapterPosition();
             int to = target.getAdapterPosition();
-            if (from < 0 || to < 0 || from >= mItems.size() || to >= mItems.size()) return false;
             // 逐个交换而不是直接 swap(from,to)：行数多的时候跟手，不会一下跳过去
+            if (from < 0 || to < 0 || from >= mItems.size() || to >= mItems.size()) return false;
             if (from < to) {
                 for (int i = from; i < to; i++) Collections.swap(mItems, i, i + 1);
             } else {
@@ -513,8 +504,8 @@ public class MarketWidgetConfigActivity extends AppCompatActivity {
         public void clearView(@NonNull RecyclerView recyclerView,
                               @NonNull RecyclerView.ViewHolder viewHolder) {
             super.clearView(recyclerView, viewHolder);
-            refreshList();       // 行号按新顺序重排
             // 顺序和添加 / 删除一样，统一在「添加到桌面」时落盘，这里只给个回执
+            refreshList();       // 行号按新顺序重排
             if (mItems.size() > 1) {
                 setStatus("顺序已调整，点「添加到桌面」后生效");
             }
@@ -538,10 +529,10 @@ public class MarketWidgetConfigActivity extends AppCompatActivity {
     private View buildStatus() {
         mStatus = new TextView(this);
         mStatus.setTextColor(C_DIM);
-        mStatus.setTextSize(11);
         // 独立一行夹在输入区和卡片之间：上下各留一点，不贴着两边的控件
-        mStatus.setPadding(0, dp(4), 0, dp(4));
         // 没回执时整行收掉：不然卡片顶部永远空出一行
+        mStatus.setTextSize(11);
+        mStatus.setPadding(0, dp(4), 0, dp(4));
         mStatus.setVisibility(View.GONE);
         return mStatus;
     }
@@ -593,7 +584,6 @@ public class MarketWidgetConfigActivity extends AppCompatActivity {
         row.addView(ok, okLp);
         return row;
     }
-
     // ===== 添加 / 保存 =====
     private void addSymbol() {
         if (mSearching) return;
@@ -657,8 +647,8 @@ public class MarketWidgetConfigActivity extends AppCompatActivity {
     }
 
     private void add(String code, String name) {
-        if (code != null) code = code.trim();
         // 去重按「数据源 + 代码」（忽略大小写），名称/拼音搜索来的代码同样算数
+        if (code != null) code = code.trim();
         for (Item item : mItems) {
             if (item.source.equals(mSource) && item.symbol.equalsIgnoreCase(code)) {
                 setStatus("已经在列表里了：" + item.displayLabel());
@@ -677,8 +667,8 @@ public class MarketWidgetConfigActivity extends AppCompatActivity {
         if (!alive()) return;      // 搜索结果回来时页面可能已经重建，这时弹框会抛 BadTokenException
         String[] labels = new String[items.size()];
         for (int i = 0; i < items.size(); i++) {
-            QuoteSource.Symbol s = items.get(i);
             // 名称与代码一致就只出一份，别 "BTCUSDT  BTCUSDT" 重复
+            QuoteSource.Symbol s = items.get(i);
             boolean same = s.name == null || s.name.equalsIgnoreCase(s.code);
             labels[i] = same ? s.code : s.name + "  " + s.code;
         }
@@ -700,15 +690,14 @@ public class MarketWidgetConfigActivity extends AppCompatActivity {
         }
         try {
             MarketWidgetProvider.saveItems(this, mAppWidgetId, mItems);
-            setResult(RESULT_OK, resultIntent());
             // 直接渲染一次：广播在部分 ROM 上会被拦，配置完部件会一直空着
+            setResult(RESULT_OK, resultIntent());
             MarketWidgetProvider.refreshNow(this, mAppWidgetId);
             finish();
         } catch (Throwable t) {
             setStatus("保存失败：" + t.getClass().getSimpleName());
         }
     }
-
     // ===== 小工具（背景一律代码生成，不新增 drawable XML） =====
     private Drawable rounded(int fill, int stroke) {
         GradientDrawable drawable = new GradientDrawable();

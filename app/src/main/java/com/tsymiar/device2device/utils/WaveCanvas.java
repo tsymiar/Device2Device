@@ -50,11 +50,13 @@ public class WaveCanvas {
     /** 1× 时一屏铺满的音频时长（秒），X 轴放大后这个窗口变短 = 细节更多 */
     private static final double WINDOW_SECONDS = 20.0;
     /** Y 轴（幅度）缩放范围：上限给到 20×，小信号才放得出来 */
-    private static final float ZOOM_Y_MIN = 0.1f;
-    private static final float ZOOM_Y_MAX = 20.0f;
     /** X 轴（时基）缩放范围：1× = 20 秒一屏，8× = 2.5 秒一屏 */
-    private static final float ZOOM_X_MIN = 1.0f;
-    private static final float ZOOM_X_MAX = 8.0f;
+    /** Y 轴（幅度）缩放范围：上限 100×，小信号也能拉出来看 */
+    private static final float ZOOM_Y_MIN = 0.05f;
+    private static final float ZOOM_Y_MAX = 100.0f;
+    /** X 轴（时基）缩放范围：0.25× = 80 秒一屏，256× = 0.078 秒一屏 */
+    private static final float ZOOM_X_MIN = 0.25f;
+    private static final float ZOOM_X_MAX = 256.0f;
     /** 满刻度（0 dBFS）对应的声压级：1 Pa = 94 dB SPL */
     private static final double DB_SPL_AT_FULL_SCALE = 94.0;
     /** dBFS 下限：PCM 16bit 的动态范围到 -90 dBFS */
@@ -112,8 +114,8 @@ public class WaveCanvas {
         mSaveWav = saveWav;
         mSavePcmPath = path + audioName + ".pcm";
         mSaveWavPath = path + audioName + ".wav";
-        if (saveToFile) {
             // 先置写线程的存活标记再启动，否则线程首查时队列为空会直接退出
+        if (saveToFile) {
             mIsWriting = true;
             new Thread(new WriteRunnable()).start();
         }
@@ -191,6 +193,7 @@ public class WaveCanvas {
         private final Paint mPaint;
         private final int mChannels;
         private final Callback callback;
+        private float[] mDrawLines = new float[0];
 
         PaintingTask(AudioRecord audioRecord, int recBufSize,
                      SurfaceView sfv, Paint mPaint, int channels, Callback callback) {
@@ -217,8 +220,8 @@ public class WaveCanvas {
                         for (int i = 0; i < readSize; i += RATE_X) {
                             inBuf.add(buffer[i]);
                         }
-                    }
                     // 在后台线程中基于原始 buffer 计算实时分贝
+                    }
                     if (readSize > 0) {
                         double sum = 0;
                         int peakAbs = 0;
@@ -234,8 +237,8 @@ public class WaveCanvas {
                         double rms = Math.sqrt(sum / readSize);
                         if (rms <= 0) {
                             mCurrentDb = DB_SPL_FLOOR;
-                        } else {
                             // 标准算法：dBFS = 20·log10(rms / 满刻度)，再加 94 dB 换成声压级
+                        } else {
                             double dbfs = Math.max(DBFS_FLOOR, 20.0 * Math.log10(rms / 32768.0));
                             mCurrentDb = Math.max(DB_SPL_FLOOR, dbfs + DB_SPL_AT_FULL_SCALE);
                         }
@@ -243,8 +246,8 @@ public class WaveCanvas {
                     publishProgress();
                     if (mSaveToFile && AudioRecord.ERROR_INVALID_OPERATION != readSize) {
                         synchronized (mWriteData) {
-                            byte[] bys = new byte[readSize * 2];
                             //因为arm字节序问题，所以需要高低位交换
+                            byte[] bys = new byte[readSize * 2];
                             for (int i = 0; i < readSize; i++) {
                                 byte[] ss = getBytes(buffer[i]);
                                 bys[i * 2] = ss[0];
@@ -268,8 +271,8 @@ public class WaveCanvas {
         @Override
         @SuppressWarnings("unchecked")
         protected void onProgressUpdate(Object... values) {
-            long time = new Date().getTime();
             //两次绘图间隔的时间
+            long time = new Date().getTime();
             int draw_time = 1000 / 200;
             if (time - mCurrentTime >= draw_time) {
                 ArrayList<Short> arrBuf = null;
@@ -314,21 +317,17 @@ public class WaveCanvas {
          * @param mBaseLine Y轴基线
          */
         void simpleDraw(ArrayList<Short> buf, int mBaseLine) {
-            int marginLeft = 20;
             // 每个采样点占多少像素：X 轴放大后一屏只画更短的一段音频，波形细节更多
+            int marginLeft = 20;
             double samplesPerSecond = mSampleRate / (double) RATE_X;
             double windowSeconds = WINDOW_SECONDS / mZoomX;
             mDivider = (float) ((sfv.getWidth() - mMarginRight - marginLeft)
                     / (samplesPerSecond * windowSeconds));
             if (!mIsRecording)
-                return;
             // Y 轴缩小比例，默认 1；放大至很高倍率时需避免其变为 0（除零将导致崩溃）
+                return;
             int rateY = Math.max(1, (int) ((65535 / 2 / (sfv.getHeight() - mLineOff)) / mZoomY));
 
-            for (int i = 0; i < buf.size(); i++) {
-                byte[] bus = getBytes(buf.get(i));
-                buf.set(i, (short) ((bus[1]) << 8 | bus[0]));//高低位交换
-            }
             Canvas canvas = sfv.getHolder().lockCanvas(
                     new Rect(0, 0, sfv.getWidth(), sfv.getHeight()));// 关键:获取画布
             if (canvas == null)
@@ -349,35 +348,38 @@ public class WaveCanvas {
 
             canvas.drawLine(0, height*0.25f+20, sfv.getWidth(),height*0.25f+20, mPaintLine);//第二根线
             canvas.drawLine(0, height*0.75f+20, sfv.getWidth(),height*0.75f+20, mPaintLine);//第3根线
-            float y;
+            int size = buf.size();
+            if (mDrawLines.length < size * 12) mDrawLines = new float[size * 12];
+            int count = 0;
+            int minY = mLineOff >> 1;
+            int maxY = sfv.getHeight() - minY - 1;
+            float maxX = sfv.getWidth() - mMarginRight;
             float prevX = -1f;
             float prevTop = 0f;
             float prevBottom = 0f;
-            for (int i = 0; i < buf.size(); i++) {
-                y = 1.f * buf.get(i) / rateY + mBaseLine;// 调节缩小比例，调节基准线
-                float x = (i) * mDivider;
-                if (sfv.getWidth() - (i - 1) * mDivider <= mMarginRight) {
-                    x = sfv.getWidth() - mMarginRight;
-                }
+            for (int i = 0; i < size; i++) {
+                float y = 1.f * buf.get(i) / rateY + mBaseLine;
+                float x = Math.min(i * mDivider, maxX);
                 float y1 = sfv.getHeight() - y;
-                if (y < mLineOff >> 1) {
-                    y = mLineOff >> 1;
-                }
-                if (y > sfv.getHeight() - (mLineOff >> 1) - 1) {
-                    y = sfv.getHeight() - (mLineOff >> 1) - 1;
+                if (y < minY) y = minY;
+                if (y > maxY) y = maxY;
+                if (y1 < minY) y1 = minY;
+                if (y1 > maxY) y1 = maxY;
 
-                }
-                if (y1 < mLineOff >> 1) {
-                    y1 = mLineOff >> 1;
-                }
-                if (y1 > (sfv.getHeight() - (mLineOff >> 1) - 1)) {
-                    y1 = (sfv.getHeight() - (mLineOff >> 1) - 1);
-                }
-                canvas.drawLine(x, y, x, y1, mPaint);//中间出波形
+                mDrawLines[count++] = x;
+                mDrawLines[count++] = y;
+                mDrawLines[count++] = x;
+                mDrawLines[count++] = y1;
                 if (prevX >= 0 && mDivider > 1.2f) {
                     // 时基放大后点与点之间拉开距离，补上连线波形才连得起来
-                    canvas.drawLine(prevX, prevTop, x, y, mPaint);
-                    canvas.drawLine(prevX, prevBottom, x, y1, mPaint);
+                    mDrawLines[count++] = prevX;
+                    mDrawLines[count++] = prevTop;
+                    mDrawLines[count++] = x;
+                    mDrawLines[count++] = y;
+                    mDrawLines[count++] = prevX;
+                    mDrawLines[count++] = prevBottom;
+                    mDrawLines[count++] = x;
+                    mDrawLines[count++] = y1;
                 }
                 prevX = x;
                 prevTop = y;
@@ -385,6 +387,7 @@ public class WaveCanvas {
             }
             // 在画布右上角绘制实时分贝
             // 波形照常 200Hz 绘制，但数字只 10Hz 更新，不然数字一直闪
+            if (count > 0) canvas.drawLines(mDrawLines, 0, count, mPaint);
             long now = new Date().getTime();
             if (now - mLastDbTextTime >= 90) {
                 mDisplayedDb = mCurrentDb;
@@ -393,8 +396,8 @@ public class WaveCanvas {
             String dbText = String.format(Locale.getDefault(), "%.1f dB", mDisplayedDb);
             float textW = mPaintDbText.measureText(dbText);
             float textH = mPaintDbText.getTextSize();
-            float padX = 14, padY = 8;
             // 直角标签：页面里的卡片都不带圆角，这里也别例外
+            float padX = 14, padY = 8;
             canvas.drawRect(
                     sfv.getWidth() - textW - padX * 2 - 6, 6,
                     sfv.getWidth() - 6, padY + textH + 8,
@@ -444,17 +447,17 @@ public class WaveCanvas {
                         e.printStackTrace();
                     }
                 }
-                if (mSaveWav) {
                     // WAV 模式：pcm 只是转 wav 的中转，转成后删掉，目录里只留一个文件；
                     // 转换失败时保留 pcm 兜底（wav 没生成，它是唯一可用数据）
+                if (mSaveWav) {
                     int ret = MediaWrapper.convertAudioFiles(mSavePcmPath, mSaveWavPath,
                             mSampleRate, mChannels);
                     Log.i(TAG, "convertAudioFiles ret=" + ret + " wav=" + mSaveWavPath);
                     if (ret == 0) {
                         new File(mSavePcmPath).delete();
                     }
-                } else {
                     // PCM 模式：裸流即最终文件，不做转换
+                } else {
                     Log.i(TAG, "save raw pcm " + mSavePcmPath);
                 }
             } catch (Throwable t) {

@@ -6,14 +6,38 @@
     android:layout_height="match_parent"
     tools:context=".activity.WaveActivity">
 
+    <androidx.appcompat.widget.Toolbar
+        android:id="@+id/wave_toolbar"
+        android:layout_width="0dp"
+        android:layout_height="?attr/actionBarSize"
+        android:background="?attr/colorPrimary"
+        app:contentInsetStart="16dp"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent"
+        app:title="@string/title_wave"
+        app:titleTextColor="?attr/colorOnPrimary">
+
+        <CheckBox
+            android:id="@+id/chk_save_local"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="end|center_vertical"
+            android:layout_marginEnd="12dp"
+            android:buttonTint="?attr/colorOnPrimary"
+            android:text="@string/wave_save_local"
+            android:textColor="?attr/colorOnPrimary"
+            android:textSize="12sp" />
+    </androidx.appcompat.widget.Toolbar>
+
     <!-- 波形绘制区域 -->
     <com.tsymiar.device2device.view.WaveSurface
         android:id="@+id/wave_surface"
         android:layout_width="0dp"
-        android:layout_height="240dp"
+        android:layout_height="300dp"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent" />
+        app:layout_constraintTop_toBottomOf="@id/wave_toolbar" />
 
     <!-- 已录制波形回看（与 wave_surface 同区域，互斥显示） -->
     <com.tsymiar.device2device.view.WaveformsView
@@ -62,9 +86,15 @@
 
         <TextView
             android:id="@+id/wave_zoom_label"
-            android:layout_width="46dp"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:gravity="center"
+            android:includeFontPadding="false"
+            android:minWidth="48dp"
+            android:maxLines="1"
+            android:paddingStart="2dp"
+            android:paddingEnd="2dp"
+            android:singleLine="true"
             android:text="1.0×"
             android:textColor="?android:attr/textColorSecondary"
             android:textSize="12sp" />
@@ -108,9 +138,15 @@
 
         <TextView
             android:id="@+id/wave_time_label"
-            android:layout_width="46dp"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:gravity="center"
+            android:includeFontPadding="false"
+            android:minWidth="48dp"
+            android:maxLines="1"
+            android:paddingStart="2dp"
+            android:paddingEnd="2dp"
+            android:singleLine="true"
             android:text="1.0×"
             android:textColor="?android:attr/textColorSecondary"
             android:textSize="12sp" />
@@ -127,21 +163,71 @@
             android:text="＋"
             android:textSize="16sp"
             app:cornerRadius="18dp" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/wave_fit"
+            style="@style/Widget.MaterialComponents.Button.TextButton"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:layout_marginStart="4dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:text="@string/wave_fit"
+            android:textSize="12sp"
+            app:cornerRadius="18dp" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/wave_fullscreen"
+            style="@style/Widget.MaterialComponents.Button.TextButton"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:layout_marginStart="4dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:text="@string/wave_fullscreen"
+            android:textSize="12sp"
+            app:cornerRadius="18dp" />
     </LinearLayout>
 
-    <!-- 状态提示文字 -->
-    <TextView
-        android:id="@+id/wave_status"
+    <!-- 状态提示文字 + 加载取消 -->
+    <LinearLayout
+        android:id="@+id/wave_status_bar"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_marginHorizontal="16dp"
         android:layout_marginTop="12dp"
-        android:gravity="center"
-        android:textColor="?android:attr/textColorSecondary"
-        android:textSize="13sp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/wave_zoom_bar" />
+        app:layout_constraintTop_toBottomOf="@id/wave_zoom_bar">
+
+        <TextView
+            android:id="@+id/wave_status"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:gravity="end"
+            android:textColor="?android:attr/textColorSecondary"
+            android:textSize="13sp" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btn_cancel_load"
+            style="@style/Widget.MaterialComponents.Button.TextButton"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:layout_marginStart="8dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="0dp"
+            android:text="@string/audio_load_cancel"
+            android:textSize="12sp"
+            android:visibility="gone" />
+    </LinearLayout>
 
     <!-- 保存音频：复选框勾选后展开上方（路径/采样率/声道）配置面板 -->
     <LinearLayout
@@ -153,7 +239,7 @@
         android:orientation="vertical"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/wave_status">
+        app:layout_constraintTop_toBottomOf="@id/wave_status_bar">
 
         <LinearLayout
             android:id="@+id/wave_save_config"
@@ -297,15 +383,6 @@
                     android:textSize="12sp" />
             </LinearLayout>
         </LinearLayout>
-
-        <CheckBox
-            android:id="@+id/chk_save_local"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_gravity="end"
-            android:minHeight="0dp"
-            android:text="@string/wave_save_local"
-            android:textSize="12sp" />
     </LinearLayout>
 
     <!-- 操作按钮行 -->
@@ -323,7 +400,7 @@
         app:layout_constraintHorizontal_chainStyle="packed"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toBottomOf="@id/wave_save_box"
-        app:strokeColor="@color/ui_accent"
+        app:strokeColor="@color/wave_accent"
         app:strokeWidth="1dp" />
 
     <com.google.android.material.button.MaterialButton
@@ -335,40 +412,51 @@
         android:text="@string/record"
         android:textSize="13sp"
         android:textColor="@color/ui_on_fill"
-        app:backgroundTint="@color/ui_accent"
+        app:backgroundTint="@color/wave_accent"
         app:cornerRadius="20dp"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toEndOf="@id/wave_read"
         app:layout_constraintTop_toTopOf="@id/wave_read" />
 
-    <!-- 文件模式：占用波形下方的空白，展示音频元数据与手势说明；录音时隐藏 -->
-    <com.google.android.material.card.MaterialCardView
-        android:id="@+id/file_info_card"
+    <!-- 下半部分整体可滚动，避免新增控件后被挤出屏幕 -->
+    <ScrollView
+        android:id="@+id/wave_content_scroll"
         android:layout_width="0dp"
         android:layout_height="0dp"
-        android:layout_marginHorizontal="16dp"
-        android:layout_marginTop="12dp"
-        android:visibility="gone"
-        app:cardCornerRadius="8dp"
-        app:cardElevation="1dp"
-        app:contentPadding="12dp"
-        app:layout_constraintBottom_toTopOf="@id/voice_area"
+        android:fillViewport="true"
+        app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/wave_read"
-        app:strokeColor="@color/ui_stroke"
-        app:strokeWidth="0.5dp">
+        app:layout_constraintTop_toBottomOf="@id/wave_read">
 
         <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="match_parent"
+            android:layout_height="wrap_content"
             android:orientation="vertical">
+
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/file_info_card"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginHorizontal="16dp"
+                android:layout_marginTop="12dp"
+                android:visibility="gone"
+                app:cardCornerRadius="8dp"
+                app:cardElevation="1dp"
+                app:contentPadding="12dp"
+                app:strokeColor="@color/wave_stroke"
+                app:strokeWidth="0.5dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical">
 
             <TextView
                 android:id="@+id/file_info_title"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:textColor="@color/ui_accent"
+                android:textColor="@color/wave_accent"
                 android:textSize="13sp"
                 android:textStyle="bold"
                 tools:text="音频文件 · WAV" />
@@ -402,7 +490,7 @@
                     android:text="▶ 播放"
                     android:textSize="12sp"
                     app:cornerRadius="18dp"
-                    app:strokeColor="@color/ui_accent" />
+                    app:strokeColor="@color/wave_accent" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btn_speed"
@@ -413,7 +501,7 @@
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
                     android:minWidth="0dp"
-                    android:text="速度 1.0×"
+                    android:text="@string/audio_speed_initial"
                     android:textSize="12sp" />
             </LinearLayout>
 
@@ -485,6 +573,44 @@
                     android:textSize="11sp" />
             </LinearLayout>
 
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btn_audio_process"
+                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                    android:layout_width="0dp"
+                    android:layout_height="36dp"
+                    android:layout_weight="1"
+                    android:enabled="false"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:minWidth="0dp"
+                    android:text="@string/audio_process_title"
+                    android:textSize="12sp"
+                    app:cornerRadius="18dp"
+                    app:strokeColor="@color/wave_accent" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btn_export_audio"
+                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                    android:layout_width="0dp"
+                    android:layout_height="36dp"
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1"
+                    android:enabled="false"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:minWidth="0dp"
+                    android:text="@string/audio_export_title"
+                    android:textSize="12sp"
+                    app:cornerRadius="18dp"
+                    app:strokeColor="@color/wave_accent" />
+            </LinearLayout>
+
             <View
                 android:layout_width="0dp"
                 android:layout_height="0dp"
@@ -506,28 +632,42 @@
         </LinearLayout>
     </com.google.android.material.card.MaterialCardView>
 
-    <!-- 录音时的实时分贝图：占住波形与底部语音区之间的空位；只在录音中显示（默认 gone） -->
-    <com.tsymiar.device2device.view.DecibelView
-        android:id="@+id/db_meter"
-        android:layout_width="0dp"
-        android:layout_height="0dp"
-        android:layout_marginHorizontal="16dp"
-        android:layout_marginTop="12dp"
-        android:visibility="gone"
-        app:layout_constraintBottom_toTopOf="@id/voice_area"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/wave_read" />
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/audio_process_card"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginHorizontal="16dp"
+                android:layout_marginTop="12dp"
+                android:layout_marginBottom="8dp"
+                android:visibility="gone"
+                app:cardCornerRadius="8dp"
+                app:cardElevation="1dp"
+                app:contentPadding="8dp"
+                app:strokeColor="@color/wave_stroke"
+                app:strokeWidth="0.5dp">
 
-    <!-- 语音输入整体固定在页面最下方：分隔线 + 说话按钮 + 识别结果 -->
-    <LinearLayout
-        android:id="@+id/voice_area"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="vertical"
-        app:layout_constraintBottom_toBottomOf="parent"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toStartOf="parent">
+                <include
+                    android:id="@+id/audio_process_panel"
+                    layout="@layout/dialog_audio_process"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content" />
+            </com.google.android.material.card.MaterialCardView>
+
+            <!-- 录音时的实时分贝图：只在录音中显示（默认 gone） -->
+            <com.tsymiar.device2device.view.DecibelView
+                android:id="@+id/db_meter"
+                android:layout_width="match_parent"
+                android:layout_height="160dp"
+                android:layout_marginHorizontal="16dp"
+                android:layout_marginTop="12dp"
+                android:visibility="gone" />
+
+            <!-- 语音输入：分隔线 + 说话按钮 + 识别结果 -->
+            <LinearLayout
+                android:id="@+id/voice_area"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
 
         <View
             android:id="@+id/divider"
@@ -560,7 +700,7 @@
             app:cardCornerRadius="8dp"
             app:cardElevation="1dp"
             app:contentPadding="12dp"
-            app:strokeColor="@color/ui_stroke"
+            app:strokeColor="@color/wave_stroke"
             app:strokeWidth="0.5dp">
 
             <TextView
@@ -572,6 +712,8 @@
                 android:textSize="16sp"
                 tools:text="@string/speech_to_text" />
         </com.google.android.material.card.MaterialCardView>
-    </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+    </ScrollView>
 
 </androidx.constraintlayout.widget.ConstraintLayout>

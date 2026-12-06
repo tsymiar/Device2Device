@@ -9,6 +9,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.graphics.Paint;
+import android.graphics.Typeface;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -88,7 +89,8 @@ public class MarketChartWidgetProvider extends AppWidgetProvider {
     private static final Map<Integer, Row> sRow = new ConcurrentHashMap<>();
     private static final Set<Integer> sPending =
             Collections.newSetFromMap(new ConcurrentHashMap<Integer, Boolean>());
-
+    /** 配置/删除后旧取数回调不能再落缓存，否则旧标的会盖掉新配置 */
+    private static final Map<Integer, Long> sGeneration = new ConcurrentHashMap<>();
     // ===== 配置读写 =====
     /** 曲线周期；未配置时使用日线。数据源不支持的周期回退为默认值，以免每次刷新均报错 */
     public static String readInterval(Context context, int appWidgetId, String source) {
@@ -99,42 +101,57 @@ public class MarketChartWidgetProvider extends AppWidgetProvider {
         return supported.contains(norm) ? norm : DEFAULT_INTERVAL;
     }
 
+    private static long generationOf(int appWidgetId) {
+        Long generation = sGeneration.get(appWidgetId);
+        return generation == null ? 0L : generation;
+    }
+
+    private static boolean isCurrent(int appWidgetId, long generation) {
+        return generationOf(appWidgetId) == generation;
+    }
+
+    /** 周期/标的/删除变更：作废旧代请求和缓存 */
+    private static void invalidate(int... appWidgetIds) {
+        if (appWidgetIds == null) return;
+        for (int id : appWidgetIds) {
+            sGeneration.put(id, generationOf(id) + 1);
+            sPending.remove(id);
+            sRow.remove(id);
+        }
+    }
+
     public static void saveInterval(Context context, int appWidgetId, String interval) {
         context.getSharedPreferences(PREF_WIDGET, Context.MODE_PRIVATE).edit()
                 .putString(K_CINTERVAL + appWidgetId,
                         TextUtils.isEmpty(interval) ? DEFAULT_INTERVAL : interval)
                 .apply();
         // 周期已变更，缓存的点数不可再用于绘制
-        sPending.remove(appWidgetId);
-        sRow.remove(appWidgetId);
+        invalidate(appWidgetId);
     }
 
     private static MarketWidgetProvider.Item target(Context context, int appWidgetId) {
         return MarketWidgetProvider.readItems(context, appWidgetId).get(0);
     }
-
     // ===== 生命周期 =====
     @Override
     public void onDeleted(Context context, int[] appWidgetIds) {
-        super.onDeleted(context, appWidgetIds);
         // 标的列表配置也要跟着清：它与 MarketWidgetProvider 共用同一份 prefs
+        super.onDeleted(context, appWidgetIds);
         MarketWidgetProvider.clearPrefs(context, appWidgetIds);
         if (appWidgetIds == null) return;
+        invalidate(appWidgetIds);
+        MarketWidgetProvider.invalidate(appWidgetIds);
         SharedPreferences.Editor editor =
                 context.getSharedPreferences(PREF_WIDGET, Context.MODE_PRIVATE).edit();
-        for (int id : appWidgetIds) {
-            editor.remove(K_CINTERVAL + id);
-            sRow.remove(id);
-            sPending.remove(id);
-        }
+        for (int id : appWidgetIds) editor.remove(K_CINTERVAL + id);
         editor.apply();
     }
 
     @Override
     public void onAppWidgetOptionsChanged(Context context, AppWidgetManager manager,
                                           int appWidgetId, Bundle newOptions) {
-        super.onAppWidgetOptionsChanged(context, manager, appWidgetId, newOptions);
         // 拉伸之后曲线要按新尺寸重画
+        super.onAppWidgetOptionsChanged(context, manager, appWidgetId, newOptions);
         onUpdate(context, manager, new int[]{appWidgetId});
     }
 
@@ -158,19 +175,17 @@ public class MarketChartWidgetProvider extends AppWidgetProvider {
             }
             onUpdate(context, manager, ids);
             return;
-        }
         // 深浅模式切换：曲线位图与文字颜色都是更新那一刻按当时配置画好的，桌面只会用新配置
         // 重新 inflate 布局，写死的那些色值不会变。这个广播只投递给运行时注册的接收器
         // （见 MarketWidgetApp），manifest 里收不到；收到就重画一遍（数据走缓存，不联网）
+        }
         if (Intent.ACTION_CONFIGURATION_CHANGED.equals(intent.getAction())) {
             repaintAll(context);
         }
     }
-
     /** 日线不显示时间 */
     private static String metaOf(Row row) {
-        if (row == null || "1d".equals(row.interval)) return "";
-        return MarketWidgetProvider.now();
+        return row == null ? "" : MarketWidgetProvider.now();
     }
 
     /** 把所有实例按当前配置重画（曲线位图与文字色都重取，数据走缓存，不联网） */
@@ -180,9 +195,12 @@ public class MarketChartWidgetProvider extends AppWidgetProvider {
                 new ComponentName(context, MarketChartWidgetProvider.class));
         if (ids == null || ids.length == 0) return;
         for (int widgetId : ids) {
-            Row row = sRow.get(widgetId);
-            if (row == null) continue;
             try {
+                Row row = sRow.get(widgetId);
+                if (row == null) {
+                    MarketWidgetProvider.Item item = target(context, widgetId);
+                    row = Row.loading(item, readInterval(context, widgetId, item.source));
+                }
                 manager.updateAppWidget(widgetId,
                         views(context, manager, widgetId, row, metaOf(row)));
             } catch (Throwable t) {
@@ -199,13 +217,12 @@ public class MarketChartWidgetProvider extends AppWidgetProvider {
         final PendingResult pending = goAsync();
         final Batch batch = new Batch(pending, appWidgetIds.length);
         // 兜底：网络一直没回来也要结束广播
-        new Handler(Looper.getMainLooper()).postDelayed(batch::force, TIMEOUT_MS);
+        batch.schedule(TIMEOUT_MS);
 
         for (int id : appWidgetIds) {
             refreshOne(context, manager, id, batch);
         }
     }
-
     // ===== 刷新 =====
     /** 配置页 / 行情页直接刷新某个部件：不走广播，部分 ROM 会拦静态广播导致部件一直空着 */
     public static void refreshNow(Context context, int appWidgetId) {
@@ -226,6 +243,11 @@ public class MarketChartWidgetProvider extends AppWidgetProvider {
      */
     private static void refreshOne(Context context, AppWidgetManager manager, int widgetId,
                                    Batch batch) {
+        if (!sPending.add(widgetId)) {
+            if (batch != null) batch.tick();
+            return;
+        }
+        final long generation = generationOf(widgetId);
         try {
             final MarketWidgetProvider.Item item = target(context, widgetId);
             final String interval = readInterval(context, widgetId, item.source);
@@ -234,19 +256,17 @@ public class MarketChartWidgetProvider extends AppWidgetProvider {
                     && cached.item.symbol.equals(item.symbol) ? cached : Row.loading(item, interval);
             manager.updateAppWidget(widgetId,
                     views(context, manager, widgetId, skeleton,
-                            context.getString(R.string.market_loading)));
             // 同一批取数还没回来就别再发一遍
-            if (!sPending.add(widgetId)) {
-                if (batch != null) batch.tick();
-                return;
-            }
+                            context.getString(R.string.market_loading)));
 
             fetch(context, item, interval, (quotes, error, prevClose) -> {
+                if (!isCurrent(widgetId, generation)) return;
                 final Row row = rowOf(item, quotes, error, interval, prevClose);
                 sRow.put(widgetId, row);
-                if (row.needFx()) {
                     // 国际金报的是美元/盎司，等汇率回来换成元/克再落一次界面
+                if (row.needFx()) {
                     QuoteSource.loadUsdCny(rate -> {
+                        if (!isCurrent(widgetId, generation)) return;
                         sRow.put(widgetId, row.withNote(goldNote(row.item, row.last, rate)));
                         sPending.remove(widgetId);
                         publish(context, manager, widgetId, batch);
@@ -258,18 +278,12 @@ public class MarketChartWidgetProvider extends AppWidgetProvider {
             });
         } catch (Throwable t) {
             Log.w(TAG, "chart widget update failed", t);
-            sPending.remove(widgetId);
+            if (isCurrent(widgetId, generation)) sPending.remove(widgetId);
             try {
                 MarketWidgetProvider.Item item = target(context, widgetId);
-                RemoteViews views = new RemoteViews(context.getPackageName(),
-                        R.layout.widget_market_chart);
-                views.setOnClickPendingIntent(R.id.widget_root, openMarket(context, widgetId, item));
-                views.setTextViewText(R.id.widget_meta, "加载失败：" + t.getClass().getSimpleName());
-                views.setTextViewText(R.id.widget_title, item.title());
-                views.setViewVisibility(R.id.widget_chart_empty, View.VISIBLE);
-                views.setTextViewText(R.id.widget_chart_empty,
-                        context.getString(R.string.market_widget_chart_none));
-                manager.updateAppWidget(widgetId, views);
+                String interval = readInterval(context, widgetId, item.source);
+                manager.updateAppWidget(widgetId, views(context, manager, widgetId,
+                        Row.loading(item, interval), "加载失败：" + t.getClass().getSimpleName()));
             } catch (Throwable ignored) {
             }
             if (batch != null) batch.tick();
@@ -290,7 +304,6 @@ public class MarketChartWidgetProvider extends AppWidgetProvider {
         }
         if (batch != null) batch.tick();
     }
-
     // ===== 取数 =====
     private interface FetchCallback {
         /**
@@ -329,8 +342,8 @@ public class MarketChartWidgetProvider extends AppWidgetProvider {
     }
 
     private static void load(Context context, String source, String code, String interval,
-                             final FetchCallback callback) {
         // 分时这一档要的就是「今天到现在的走势 + 昨收」，K线接口给的是最近几百根分钟线，画不出那个形状
+                             final FetchCallback callback) {
         if (isIntradayInterval(interval)) {
             QuoteSource.fetchIntraday(source, code, new QuoteSource.IntradayCallback() {
                 @Override
@@ -433,8 +446,8 @@ public class MarketChartWidgetProvider extends AppWidgetProvider {
             return new Row(item, false, "--", error == null ? "无数据" : error,
                     R.color.market_flat, error, interval, null, 0f, 0f, 0f, 0f, null);
         }
-        Quote last = quotes.get(quotes.size() - 1);
         // 分时图（行情软件的规矩）一律以昨收为 0%，其余周期才用当日开盘
+        Quote last = quotes.get(quotes.size() - 1);
         float base = prevClose > 0f ? prevClose : dayOpen(quotes);
         float percent = last.changePercent(base);
         int color = percent > 0f ? R.color.market_up
@@ -496,7 +509,6 @@ public class MarketChartWidgetProvider extends AppWidgetProvider {
         }
         return 0f;
     }
-
     // ===== 渲染 RemoteViews =====
     /**
      * 整块 RemoteViews：标题 / 代码 → 占满剩余空间的曲线位图 → 最新价 + 涨跌幅
@@ -508,36 +520,35 @@ public class MarketChartWidgetProvider extends AppWidgetProvider {
                                      Row row, String meta) {
         RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget_market_chart);
         views.setTextViewText(R.id.widget_title, row.item.title());
-        views.setTextViewText(R.id.widget_symbol, MarketWidgetProvider.marketCode(row.item));
         // 涨跌幅那一格也是错误文案的落点（价格行只有两格，没别处可放）；两串都留着 ——
         // 后面要按它们的实际宽度算这一行的字号（见 priceLine）
+        views.setTextViewText(R.id.widget_symbol, MarketWidgetProvider.marketCode(row.item));
         String price = row.price;
         String change = row.error != null && !row.ok ? row.error : row.change;
         views.setTextViewText(R.id.widget_price, price);
         views.setTextViewText(R.id.widget_change, change);
-        views.setTextViewText(R.id.widget_range, rangeText(row));
         // 黄金才多这一行标注（人民币价 / 单位），非黄金收起来，别白占一格高度
+        views.setTextViewText(R.id.widget_range, rangeText(row));
         boolean note = !TextUtils.isEmpty(row.note);
         views.setViewVisibility(R.id.widget_note, note ? View.VISIBLE : View.GONE);
         if (note) views.setTextViewText(R.id.widget_note, row.note);
-        views.setTextViewText(R.id.widget_meta, meta == null ? "" : meta);
         // 布局里的默认色随深浅模式，这里按当前模式显式覆盖一次，避免桌面缓存了旧配色
+        views.setTextViewText(R.id.widget_meta, meta == null ? "" : meta);
         views.setTextColor(R.id.widget_title, color(context, R.color.market_widget_text));
         views.setTextColor(R.id.widget_symbol, color(context, R.color.market_text_hint));
         views.setTextColor(R.id.widget_meta, color(context, R.color.market_text_hint));
         views.setTextColor(R.id.widget_range, color(context, R.color.market_text_hint));
         views.setTextColor(R.id.widget_chart_empty, color(context, R.color.market_text_hint));
-        views.setTextColor(R.id.widget_note, color(context, R.color.market_text_hint));
         // 价格与涨跌幅统一用涨跌色，一眼看红绿
+        views.setTextColor(R.id.widget_note, color(context, R.color.market_text_hint));
         views.setTextColor(R.id.widget_price, color(context, row.color));
         views.setTextColor(R.id.widget_change, color(context, row.color));
-
         // 部件尺寸差很大（从 2x2 小格到拉满的 4x3），字号跟着宽度自适应，窄格子里不溢出
         int[] size = sizeDp(context, manager, widgetId);
-        int wdp = size[0];
         // 大字价 / 涨跌幅：字号跟着宽度自适应之后，还要按量出来的实际宽度再收一次 ——
         // 大字价吃掉了弹性空间（layout_weight），摆不下时它会被截断成「1,234.5…」，
         // 所以先把字号收到真正摆得下的那一份（见 priceLine）
+        int wdp = size[0];
         int[] sp = priceLine(context, wdp, price, change);
         views.setTextViewTextSize(R.id.widget_price, TypedValue.COMPLEX_UNIT_SP, sp[0]);
         views.setTextViewTextSize(R.id.widget_change, TypedValue.COMPLEX_UNIT_SP, sp[1]);
@@ -551,7 +562,6 @@ public class MarketChartWidgetProvider extends AppWidgetProvider {
                 clampSp(wdp / 30, 7, 9));
         views.setTextViewTextSize(R.id.widget_note, TypedValue.COMPLEX_UNIT_SP,
                 clampSp(wdp / 28, 8, 11));
-
         // 按部件当前尺寸绘制，拉伸后由 onAppWidgetOptionsChanged 重画
         int chrome = Math.min(CHART_CHROME_DP, Math.round(size[1] * 0.53f));
         if (note) chrome += NOTE_DP;    // 黄金多一行标注，避免曲线被压缩
@@ -562,8 +572,8 @@ public class MarketChartWidgetProvider extends AppWidgetProvider {
         if (bitmap != null) {
             views.setImageViewBitmap(R.id.widget_chart, bitmap);
             views.setViewVisibility(R.id.widget_chart_empty, View.GONE);
-        } else {
             // 没有位图就不给 ImageView 设图（RemoteViews 不接受 null），让空态文案兜住
+        } else {
             views.setViewVisibility(R.id.widget_chart_empty, View.VISIBLE);
             views.setTextViewText(R.id.widget_chart_empty,
                     row.ok ? context.getString(R.string.market_widget_chart_none)
@@ -584,15 +594,17 @@ public class MarketChartWidgetProvider extends AppWidgetProvider {
      */
     private static int[] priceLine(Context context, int wdp, String price, String change) {
         DisplayMetrics metrics = context.getResources().getDisplayMetrics();
-        float fontScale = metrics.scaledDensity;
         // 行宽：根布局两侧各 9dp padding，两个 View 之间还隔着 6dp
+        float fontScale = metrics.scaledDensity;
         int avail = Math.max(1, Math.round((wdp - CHART_SIDE_DP - PRICE_GAP_DP) * metrics.density));
         int priceSp = clampSp(wdp / 9, 14, 23);
         int changeSp = clampSp(wdp / 20, 9, 13);
         Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        float pricePx = textWidthPx(paint, price, priceSp * fontScale);
-        float changePx = textWidthPx(paint, change, changeSp * fontScale);
         // 让出位置来：先涨跌幅（拿剩下的那点地方），再大字价（拿再剩下的）
+        Paint pricePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        pricePaint.setTypeface(Typeface.DEFAULT_BOLD);
+        float pricePx = textWidthPx(pricePaint, price, priceSp * fontScale);
+        float changePx = textWidthPx(paint, change, changeSp * fontScale);
         changeSp = fitSp(changeSp, changePx, avail - pricePx, CHANGE_SP_MIN);
         changePx = textWidthPx(paint, change, changeSp * fontScale);
         priceSp = fitSp(priceSp, pricePx, avail - changePx, PRICE_SP_MIN);
@@ -677,8 +689,8 @@ public class MarketChartWidgetProvider extends AppWidgetProvider {
         intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         intent.putExtra(MarketWidgetProvider.EXTRA_SOURCE, item.source);
         intent.putExtra(MarketWidgetProvider.EXTRA_SYMBOL, item.symbol);
-        intent.putExtra(MarketWidgetProvider.EXTRA_NAME, item.name);
         // 这个部件没有 ListView，不需要 fillInIntent 的可变模板，保持不可变
+        intent.putExtra(MarketWidgetProvider.EXTRA_NAME, item.name);
         return PendingIntent.getActivity(context, widgetId, intent, flags());
     }
 
@@ -712,10 +724,16 @@ public class MarketChartWidgetProvider extends AppWidgetProvider {
         private final PendingResult pending;
         private final AtomicInteger left;
         private final AtomicBoolean done = new AtomicBoolean(false);
+        private final Handler handler = new Handler(Looper.getMainLooper());
+        private final Runnable timeout = this::force;
 
         Batch(PendingResult pending, int count) {
             this.pending = pending;
             this.left = new AtomicInteger(count);
+        }
+
+        void schedule(long delay) {
+            handler.postDelayed(timeout, delay);
         }
 
         void tick() {
@@ -723,6 +741,7 @@ public class MarketChartWidgetProvider extends AppWidgetProvider {
         }
 
         void force() {
+            handler.removeCallbacks(timeout);
             if (done.compareAndSet(false, true) && pending != null) pending.finish();
         }
     }

@@ -114,7 +114,7 @@ public final class ShareDevicePanel {
         if (refreshing) {
             status.setText(fileCount > 0
                     ? context.getString(R.string.file_msg_share_refreshing_files, fileCount)
-                    : context.getString(R.string.file_msg_share_refreshing));
+                    : context.getString(R.string.scanning));
         } else if (fileCount > 0) {
             status.setText(hasPeer
                     ? context.getString(R.string.file_msg_share_tap_files, fileCount)
