@@ -17,8 +17,8 @@ import java.util.Locale;
 /**
  * 录音时的实时分贝图：上方是当前分贝数字，下方是滚动的历史曲线，虚线标出峰值。
  *
- * 输入是标准声压级 dB SPL（安静 ≈ 30 dB，正常说话 60 dB 上下，满刻度 94 dB），
- * 30 dB 贴底、94 dB 到顶，越响的部分按绿 → 黄 → 红上色。
+ * 输入是标准声压级 dB SPL（安静 ≈ 30 dB，正常说话 60 dB 上下，满刻度约 115 dB），
+ * 30 dB 贴底、115 dB 到顶，越响的部分按绿 → 黄 → 红上色。
  *
  * 历史区有三种画法（柱状 / 折线 / 面积），点一下卡片就循环切换。
  *
@@ -31,10 +31,10 @@ public class DecibelView extends View {
     private static final int MAX_BARS = 120;
     /** 显示下限：30 dB 约等于安静的室内，低于该值时贴底边绘制，否则安静环境下整片为空 */
     private static final float MIN_DB = 30f;
-    /** 显示上限：0 dBFS（满刻度）按 1 Pa = 94 dB SPL 换算 */
-    private static final float MAX_DB = 94f;
-    private static final float WARN_DB = 70f;
-    private static final float HOT_DB = 85f;
+    /** 显示上限：0 dBFS（满刻度）按手机麦克风经验值约 115 dB SPL 换算 */
+    private static final float MAX_DB = 115f;
+    private static final float WARN_DB = 85f;
+    private static final float HOT_DB = 100f;
 
     /**
      * 折线的平滑强度：Catmull-Rom 的张力，1 = 标准。
@@ -208,7 +208,7 @@ public class DecibelView extends View {
         float slot = (right - left) / MAX_BARS;
 
         // 10 dB 一格的刻度线 + 数字，读图时不用猜当前柱有多高
-        float[] ticks = {40f, 55f, 70f, 85f};
+        float[] ticks = {45f, 65f, 85f, 105f};
         mGridTextPaint.setTextAlign(Paint.Align.RIGHT);
         for (float db : ticks) {
             float y = bottom - areaH * ratioOf(db);

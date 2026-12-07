@@ -57,8 +57,12 @@ public class WaveCanvas {
     /** X 轴（时基）缩放范围：0.25× = 80 秒一屏，256× = 0.078 秒一屏 */
     private static final float ZOOM_X_MIN = 0.25f;
     private static final float ZOOM_X_MAX = 256.0f;
-    /** 满刻度（0 dBFS）对应的声压级：1 Pa = 94 dB SPL */
-    private static final double DB_SPL_AT_FULL_SCALE = 94.0;
+    /**
+     * 满刻度（0 dBFS）对应的声压级。注意 94 dB SPL 只是 1 Pa 的物理参考，并不等于麦克风满刻度：
+     * 手机麦克风灵敏度远低于测量话筒，要到 110~120 dB SPL 才会满刻度，按 94 换算读数会整体偏低，
+     * 正常说话只有 40 出头。这里取工程经验值 115 dB，使读数贴近日常声级计的量级。
+     */
+    private static final double DB_SPL_AT_FULL_SCALE = 115.0;
     /** dBFS 下限：PCM 16bit 的动态范围到 -90 dBFS */
     private static final double DBFS_FLOOR = -90.0;
     /** 显示下限：手机底噪换算出来不到 30 dB，以「安静的室内」作为兜底，以免数值过低而失真 */
@@ -71,8 +75,8 @@ public class WaveCanvas {
     private DecibelListener mDecibelListener;
     /**
      * 实时分贝，单位 dB SPL（日常看到的分贝数：安静 ≈ 30 dB，正常说话 60 dB 上下）。
-     * 换算：先算 dBFS = 20·log10(rms / 满刻度)，再 +94 dB（0 dBFS 对应 1 Pa = 94 dB SPL）。
-     * 手机麦克风没有校准，这里是工程上通用的参考换算，够用来看相对大小。
+     * 换算：先算 dBFS = 20·log10(rms / 满刻度)，再加满刻度校准偏移（约 115 dB SPL）。
+     * 手机麦克风没有逐台校准，这里是工程经验值，读数贴近日常声级计的量级，看相对大小。
      */
     private volatile double mCurrentDb = DB_SPL_FLOOR;
     /** 当前缓冲块的瞬时峰值声压级，和 RMS 一起送到分贝卡片 */
@@ -237,7 +241,7 @@ public class WaveCanvas {
                         double rms = Math.sqrt(sum / readSize);
                         if (rms <= 0) {
                             mCurrentDb = DB_SPL_FLOOR;
-                            // 标准算法：dBFS = 20·log10(rms / 满刻度)，再加 94 dB 换成声压级
+                            // 标准算法：dBFS = 20·log10(rms / 满刻度)，再加满刻度声压级校准偏移
                         } else {
                             double dbfs = Math.max(DBFS_FLOOR, 20.0 * Math.log10(rms / 32768.0));
                             mCurrentDb = Math.max(DB_SPL_FLOOR, dbfs + DB_SPL_AT_FULL_SCALE);

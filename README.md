@@ -25,7 +25,7 @@ UI in Java, heavy lifting in C++ via JNI.
 | Native | JNI, CMake 3.18.1, NDK 23, OpenGL ES 2.0, OpenSL ES, ARM NEON |
 | Network | Bluetooth RFCOMM, TCP, UDP multicast, KCP, LAN messenger (KCP over UDP), HTTP, SSH |
 | Market Data | Keyless HTTPS: Tencent, Eastmoney, Sina, Binance, Frankfurter (ECB) |
-| Media | AudioRecord/Track, MediaExtractor, YUV↔RGB, PCM↔WAV |
+| Media | AudioRecord/Track, MediaExtractor, YUV↔RGB, PCM↔WAV, native audio DSP (IIR filters, noise gate, voice / periodic-noise enhancement) |
 | 3D | Parametric mesh + SDF/SurfaceNets, OBJ/MTL export |
 | UI | Material Components, ConstraintLayout, custom views, Day/Night |
 | Build | Gradle 7.0.2 (AGP 4.1), JDK 8 / 11 |
@@ -67,7 +67,7 @@ app/src/main/
 
 **LAN messenger** — `LanMsgDialog`: one KCP-over-UDP socket bound to `0.0.0.0:<port>` (default `39000`) is both client and server — no connect handshake, peers are addressed by IP; periodic UDP announcement (multicast `239.255.88.2` + global/subnet broadcast fallback on port `39001`, unicast reply so both sides pair in one round trip) with 45 s timeout eviction that tolerates Wi-Fi doze; a 3-char wire protocol — `WAN`/`WRP` announce/reply, `WMS` whole message (`WMS|type|id|device|ip|port|selfId|body`), `WFR` fragment; delivery is ACK-verified (up to 3 attempts, 3 s ACK / 15 s image timeout) with id-based dedupe; oversized images are fragmented (32 KB chunks, ≤64 pieces, 30 s reassembly timeout). Native events reach Java as `LAN_PEER` (`PAD`/`PDL`/`PCL`) and `LAN_MESSAGE` (`MLN`/`MST`/`MSI`/`MDV`/`MUD`/`MSF`/`MRT`/`MRI`) — new verbs are appended to the enum tail. Discovery address / port configurable.
 
-**Market quotes** — `MarketActivity` + `KLineView`; keyless feeds from `auto` (smart pick + fallback), `tencent`, `eastmoney`, `gold`/`xau`/`gc`, `crude`/`brent`/`ng`, `usd`, `binance`. Code / name / pinyin picker, candles + MA + indicators (MACD, RSI, KDJ), drag-pan, pinch-zoom, crosshair bubble with the selected bar's cap / turnover / PE (auto-hides after 5 s idle), configurable auto-refresh interval (default: 15 s during trading hours / 2 min when closed).
+**Market quotes** — `MarketActivity` + `KLineView`; keyless feeds from `auto` (smart pick + fallback), `tencent`, `eastmoney`, grouped A-share, gold, crude-oil and USD sources, plus `binance`. Code / name / pinyin picker, candles and intraday trend line, MA + MACD / RSI / KDJ, nine-turn and rebound signals, drag-pan, pinch-zoom, crosshair with cap / float cap / turnover / PE, and a configurable refresh interval (default: 15 s during trading hours / 2 min when closed). Market widget symbol pickers use the same grouped source categories as the quote page.
 
 **SSH client** — JuiceSSH-style terminal on MINA SSHD: bottom-sheet session list (password / private-key auth, pinned host keys), terminal-as-input-line editing with Tab completion, history recall and repeat-on-hold arrows, ANSI day/night themes with pinch-zoom, and background keep-alive via a foreground service.
 
@@ -77,7 +77,7 @@ app/src/main/
 
 **Messaging (C++ ↔ Java)** — thread-safe queue + `MASSAGER` enum bridging native events (toast, status, file progress, texture, socket state) to the UI.
 
-**Multimedia** — EGL/GLES2 and CPU image & video rendering, 16 kHz PCM recording with live waveform, WAV/MP4/OGG/MP3/AAC/AMR playback, built-in STT.
+**Multimedia** — EGL/GLES2 and CPU image & video rendering; configurable WAV/PCM recording (sample rate, channels, output directory and filename) with live waveform; audio processing with low-/high-pass filters, noise-gate denoising, voice enhancement, periodic high-frequency interference suppression and true PCM gain (0.1×–3.0×), live preview and cancellable processing; WAV/MP4/OGG/MP3/AAC/AMR playback and built-in STT.
 
 **Avatar** — fully on-device parametric body. Photo contributes appearance and silhouette; `Native` engine is SDF + SurfaceNets (procedural), `High-res` uses **Anny** ([naver/anny](https://github.com/naver/anny), Apache-2.0, MakeHuman/CC0) whose phenotype blendshapes are baked offline into `anny.mhb` and solved as `w = Π c`; falls back to `Native` when missing. Silhouette/color extraction, face shapes, 8 hairstyles, life-size measurements (BMI, girths, inseam), GL preview, OBJ+MTL export.
 
@@ -100,10 +100,13 @@ ABIs: `arm64-v8a`, `armeabi-v7a`, `x86_64`.
 ```bash
 git submodule update --init --recursive   # app/src/main/cpp/scadup, app/src/main/cpp/socket/kcp
 ./build.sh                                # or: ./build.sh release | clean | cleanall
+./build.sh install                        # build + install, with adb reconnect on transient failures
+ADB_SERIAL=SERIAL ./build.sh install release      # pin a device (from adb devices) when several are attached
+# ADB_RETRIES=5 ADB_WAIT_SECS=45 ./build.sh install  # tune reconnect settings
 # BUILD_OFFLINE=1 ./build.sh
 ```
 
-`build.sh` writes `local.properties` from your environment and copies the APKs to `dist/`.
+`build.sh` writes `local.properties` from your environment and copies the APKs to `dist/`. The `install` command auto-detects a single device, retries connection-level adb failures (reconnect → restart server), and stops immediately on package-level rejections such as signature or version errors.
 CI (Azure Pipelines, `macos-latest`) checks out the repo plus the `tsymiar/scadup` submodule and builds all three ABIs.
 
 Permissions: `BLUETOOTH*` (incl. `SCAN`/`CONNECT`/`ADVERTISE`), location (BT scan), `INTERNET`,
@@ -122,33 +125,8 @@ MIT
 
 ## Recent Changes
 
-### 2026-11
-- **Market UI:** auto-refresh interval is now configurable (follow trading hours / 15 s / 1 min / 2 min) and persisted; manual intervals are honored exactly without a silent idle-market throttle; signal markers toggle is persisted; chart-widget config no longer saves a mismatched interval or duplicates symbol labels.
-- **LAN chat protocol:** 3-char wire magic (`WAN`/`WRP` announce & reply, `WMS` whole message, `WFR` fragment), peer events `PCL`/`PAD`/`PDL` and message events `MLN`/`MST`/`MSI`/`MDV`/`MUD`/`MSF`/`MRT`/`MRI`, global-broadcast discovery, `KcpSocket::sendMsgTo`, KCP nodelay tuning; ACK/dedupe and fragment reassembly on the native side.
-- **LAN chat UI:** sender-name rows and day separators, softer bubbles; self messages render the body only; FileMsg dialog measures the ViewPager by the current page to remove a blank strip.
-- **App polish:** handler-leak fixes, deprecated API migration, ViewStub-loaded game screen, `NotificationHelper`, `AppDataPaths`, png→webp assets, adaptive (anydpi-v26) launcher icon with restored brand artwork.
-- **Deduction board:** sans-serif type hierarchy, portrait line spacing, non-overflowing bottom bar.
-- **Build:** clarified ABI include options in `app/build.gradle`.
-- **SSH client:** session manager, terminal-as-input-line editing, CJK-safe UTF-8 decoding, ANSI themes with pinch-zoom, background keep-alive.
-- **File transfer:** `FileMsgSocket` aligned with LinxSrvc `TransferEngine` — `RESP_ACCEPT` (0-byte pulls), chunk validation, original-name saving with `-1/-2` dedupe, thread-safe progress callback, per-transfer cancel.
-- **FileMsg discovery:** LAN auto-discovery on UDP `8801` — 1 s beacon (global + subnet broadcast), unicast reply so both sides pair in one round trip, clickable device list, live broadcast toggle.
-- **FileMsg UI:** two-page dialog (receive / send) with shared status card and log; `SEND_START` progress event; disconnect / cancel are terminal; notification progress while the server runs in background; `ACTION_SEND` share entry shows a floating device picker (no app UI) and sends on tap.
-- **Market:** K-line tooltip with cap / float cap / PE / turnover, auto-hide after 5 s.
-- **Compass:** rotating widget dial, fixed heading marker, inward index line on the full-screen dial.
-- **UI:** shorter splash (~800 ms), fixed source link; trimmed verbose comments; merged duplicate resources (color/string dead code removed).
-
-### 2026-10
-- **LAN:** KCP-over-UDP messenger with broadcast discovery.
-- **Game:** *Voiceprint Deduction* board (voice samples, propositions, 3 psychological traps).
-- **Market:** market-cap heatmap + progressive quote-list widgets.
-- **ChatBox:** DeepSeek / Ollama / OpenRouter providers.
-- **System:** SSH controls merged into Network, MediaCodec→TextureView, BT on worker thread.
-- **Avatar / Sensors:** Air Bangs, Anny bust, hip calibration; smoothed decibel card.
-
-### 2026-09
-- **Avatar:** Anny engine, face shapes/hairstyles, body measurements, photo fallback.
-- **Market / Sensors:** K-line view (11 sources) + quote-list widget; scalable dashboard, compass/level, decibel card.
-- **System:** SSH server (2222), HTTP + SAF fixes.
-
-### 2026-06
-- **Messaging:** `MSG_HINT`, async Pub/Sub, subscription buffer fix, port parsing hardening.
+- **2026-12:** `./build.sh install` with adb reconnect/retry; WAV/PCM recording and audio DSP controls; market source grouping and K-line polish; file picker / sharing improvements; UI tweaks.
+- **2026-11:** LAN chat protocol (KCP discovery, ACK/dedupe, fragments) and UI; FileMsg transfer / discovery / share flow; SSH client; configurable market refresh, widgets, compass and general polish.
+- **2026-10:** KCP messenger, voiceprint deduction board, market heatmap and widgets, AI chat providers, system / avatar / sensor updates.
+- **2026-09:** Anny avatar, K-line and quote widgets, SSH server / HTTP / SAF fixes, sensor UI.
+- **2026-06:** messaging hardening (`MSG_HINT`, pub/sub, buffer and port parsing).

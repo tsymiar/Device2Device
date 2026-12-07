@@ -51,11 +51,12 @@
     <color name="market_trend">#FF1E5FA8</color>
     <!-- 分时均价线（参考 PhoneStock 的黄色均价线：浅底取深金保证对比度） -->
     <color name="market_avg">#FFB45309</color>
-    <color name="market_tooltip_bg">#EE1F2937</color>
-    <color name="market_tooltip_stroke">#66899BB3</color>
-    <!-- 详情小窗底是深色，文字取浅色 -->
-    <color name="market_tooltip_text">#FFF9FAFB</color>
-    <color name="market_tooltip_text_dim">#FFCBD5E1</color>
+    <!-- 详情浮窗：浅色半透明底，跟白色图表拉开一点层次但不刺眼 -->
+    <color name="market_tooltip_bg">#F2F7F9FC</color>
+    <color name="market_tooltip_stroke">#80A8B8CC</color>
+    <!-- 浅底配深字，涨跌行另按红涨绿跌取色 -->
+    <color name="market_tooltip_text">#FF1F2937</color>
+    <color name="market_tooltip_text_dim">#FF5B6675</color>
     <color name="market_rebound">#FFC2185B</color>
 
     <color name="lan_card">#FFFFFF</color>

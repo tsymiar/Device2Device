@@ -143,7 +143,7 @@ public class MarketActivity extends AppCompatActivity {
     private TextView mNineBtn;
     /** 九转 + 反弹信号是否显示（一个开关管两类信号） */
     /** 启用的多空标记位掩码：每一位对应一种标记，支持单选/多选 */
-    private int mEnabledMarks = KLineView.allMarks();
+    private int mEnabledMarks = KLineView.defaultMarks();
     private String mRefresh = "auto";
     /** 拦住 Spinner.setAdapter 补发的选中事件（同周期下拉） */
     private boolean mRefreshRebuilding = false;
@@ -428,9 +428,13 @@ public class MarketActivity extends AppCompatActivity {
             mEnabledMarks = savedMarks & KLineView.allMarks();
         } else if (savedMarks != -1) {
             mEnabledMarks = (savedMarks & KLineView.allMarks()) | KLineView.overlayMask();
-        } else {
+        } else if (prefs.contains(K_NINE)) {
+            // 兼容旧版本总开关：旧用户选择全开/全关保持原样。
             boolean oldOn = prefs.getBoolean(K_NINE, true);
             mEnabledMarks = oldOn ? KLineView.allMarks() : KLineView.overlayMask();
+        } else {
+            // 新安装默认只显示常用信号，减少标记重叠。
+            mEnabledMarks = KLineView.defaultMarks();
         }
         mRefresh = prefs.getString(K_REFRESH, "auto");
         // 名字本本里有这只票就先把名字顶上，不必等网络反查
@@ -483,6 +487,9 @@ public class MarketActivity extends AppCompatActivity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
+        boolean landscape = getResources().getConfiguration().orientation
+                == Configuration.ORIENTATION_LANDSCAPE;
+        int ctrlH = landscape ? dp(30) : dp(38);
 
         mSourceSpinner = spinner(QuoteSource.CATEGORIES.length);
         String[] sourceLabels = new String[QuoteSource.CATEGORIES.length];
@@ -568,10 +575,10 @@ public class MarketActivity extends AppCompatActivity {
             }
         });
 
-        LinearLayout.LayoutParams sourceLp = new LinearLayout.LayoutParams(0, dp(38), 1f);
-        LinearLayout.LayoutParams intervalLp = new LinearLayout.LayoutParams(0, dp(38), 0.6f);
+        LinearLayout.LayoutParams sourceLp = new LinearLayout.LayoutParams(0, ctrlH, 1f);
+        LinearLayout.LayoutParams intervalLp = new LinearLayout.LayoutParams(0, ctrlH, 0.6f);
         intervalLp.setMargins(dp(6), 0, 0, 0);
-        LinearLayout.LayoutParams refreshLp = new LinearLayout.LayoutParams(0, dp(38), 0.7f);
+        LinearLayout.LayoutParams refreshLp = new LinearLayout.LayoutParams(0, ctrlH, 0.7f);
         refreshLp.setMargins(dp(6), 0, 0, 0);
         row.addView(mSourceSpinner, sourceLp);
         row.addView(mIntervalSpinner, intervalLp);
@@ -584,7 +591,11 @@ public class MarketActivity extends AppCompatActivity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0, dp(6), 0, dp(6));
+        boolean landscape = getResources().getConfiguration().orientation
+                == Configuration.ORIENTATION_LANDSCAPE;
+        int ctrlH = landscape ? dp(30) : dp(38);
+        int rowPad = landscape ? dp(2) : dp(6);
+        row.setPadding(0, rowPad, 0, rowPad);
 
         mSymbolEdit = new EditText(this);
         mSymbolEdit.setBackground(rounded(C_FIELD, C_FIELD_STROKE));
@@ -593,7 +604,7 @@ public class MarketActivity extends AppCompatActivity {
         mSymbolEdit.setTextColor(C_TEXT);
         mSymbolEdit.setHintTextColor(C_EDIT_HINT);
         mSymbolEdit.setTextSize(13);
-        mSymbolEdit.setPadding(dp(8), dp(8), dp(8), dp(8));
+        mSymbolEdit.setPadding(dp(8), landscape ? dp(3) : dp(8), dp(8), landscape ? dp(3) : dp(8));
         if (!TextUtils.isEmpty(mSymbol)) {
             mSymbolEdit.setText(mSymbol);
             mSymbolEdit.setSelection(mSymbol.length());
@@ -602,11 +613,11 @@ public class MarketActivity extends AppCompatActivity {
             load();
             return true;
         });
-        LinearLayout.LayoutParams editLp = new LinearLayout.LayoutParams(0, dp(38), 1f);
+        LinearLayout.LayoutParams editLp = new LinearLayout.LayoutParams(0, ctrlH, 1f);
         row.addView(mSymbolEdit, editLp);
 
         LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(38));
+                ViewGroup.LayoutParams.WRAP_CONTENT, ctrlH);
         btnLp.setMargins(dp(6), 0, 0, 0);
         row.addView(primaryButton("查询", v -> load()), btnLp);
         // 九转与反弹共用一个开关：两者都是「在K线上标信号」，一起开一起关比各占一个按钮清爽
@@ -683,7 +694,7 @@ public class MarketActivity extends AppCompatActivity {
             save.setOnClickListener(v -> saveChart());
             LinearLayout.LayoutParams saveLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, rowHeight);
-            saveLp.setMargins(dp(6), 0, 0, 0);
+            saveLp.setMargins(dp(6), 0, dp(32), 0);   // 横屏沉浸模式下离右边缘再收一点
             statusRow.addView(save, saveLp);
         }
         box.addView(statusRow);
@@ -708,13 +719,13 @@ public class MarketActivity extends AppCompatActivity {
         }
     }
 
-    /** 折叠开关行：横屏常驻，竖屏不显示（始终展开） */
+    /** 折叠开关行：横屏常驻并靠右，竖屏不显示（始终展开） */
     private TextView buildFoldButton() {
         TextView fold = new TextView(this);
         fold.setTextSize(12);
         fold.setTextColor(C_TEXT_DIM);
-        fold.setGravity(Gravity.CENTER_VERTICAL);
-        fold.setPadding(dp(4), dp(2), dp(4), dp(2));
+        fold.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
+        fold.setPadding(dp(4), dp(1), dp(4), dp(1));
         fold.setClickable(true);
         fold.setOnClickListener(v -> {
             mRowsExpanded = !mRowsExpanded;
@@ -744,6 +755,7 @@ public class MarketActivity extends AppCompatActivity {
         AppCompatSpinner spinner = new AppCompatSpinner(this);
         spinner.setBackground(rounded(C_FIELD, C_FIELD_STROKE));
         spinner.setPopupBackgroundDrawable(new ColorDrawable(C_FIELD));
+        spinner.setMinimumHeight(0);   // 横屏压缩高度时别被默认 minHeight 顶回去
         return spinner;
     }
 
