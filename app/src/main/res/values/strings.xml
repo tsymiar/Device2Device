@@ -378,7 +378,7 @@
     <string name="market_loading">加载中…</string>
     <string name="market_hint">可直接输入名称/拼音（紫金矿业、zjky）或代码 · 拖动查看历史 · 双指缩放 · 单击副图切换 成交量/MACD/RSI/KDJ</string>
     <string name="market_auto_update_off">自动更新 关</string>
-    <string name="market_settings">设置</string>
+    <string name="market_settings">更多设置</string>
     <string name="market_settings_title">行情设置</string>
     <string name="market_settings_refresh_title">跟随时段</string>
     <string name="market_settings_bars_hint">每次加载 K线 根数（分时取当日全部点，不受此限）</string>

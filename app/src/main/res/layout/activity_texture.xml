@@ -12,7 +12,7 @@
         android:layout_height="match_parent" />
 
     <!-- 渲染控制：居中压在纹理之上。
-         底板用半透明黑，渲染出亮图时控件仍可辨认 -->
+         底板透明，只保留淡描边；控件文字靠投影在亮画面上辨认 -->
     <LinearLayout
         android:id="@+id/control_panel"
         android:layout_width="match_parent"
@@ -20,7 +20,7 @@
         android:layout_gravity="center"
         android:layout_marginStart="16dp"
         android:layout_marginEnd="16dp"
-        android:background="@drawable/bg_texture_panel"
+        android:background="@drawable/bg_texture_panel_clear"
         android:gravity="center_horizontal"
         android:orientation="vertical">
 
@@ -76,6 +76,10 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:checked="true"
+                android:shadowColor="#CC000000"
+                android:shadowDx="1"
+                android:shadowDy="1"
+                android:shadowRadius="2"
                 android:text="@string/mode_auto"
                 android:textColor="@android:color/white"
                 android:textSize="12sp" />
@@ -84,6 +88,10 @@
                 android:id="@+id/mode_gpu"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:shadowColor="#CC000000"
+                android:shadowDx="1"
+                android:shadowDy="1"
+                android:shadowRadius="2"
                 android:text="@string/mode_gpu"
                 android:textColor="@android:color/white"
                 android:textSize="12sp" />
@@ -92,6 +100,10 @@
                 android:id="@+id/mode_cpu"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:shadowColor="#CC000000"
+                android:shadowDx="1"
+                android:shadowDy="1"
+                android:shadowRadius="2"
                 android:text="@string/mode_cpu"
                 android:textColor="@android:color/white"
                 android:textSize="12sp" />
@@ -109,6 +121,10 @@
             android:marqueeRepeatLimit="marquee_forever"
             android:scrollHorizontally="true"
             android:singleLine="true"
+            android:shadowColor="#CC000000"
+            android:shadowDx="1"
+            android:shadowDy="1"
+            android:shadowRadius="2"
             android:textColor="#EEEEEE"
             android:textSize="12sp" />
 

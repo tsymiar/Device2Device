@@ -44,6 +44,11 @@
     <color name="market_widget_stroke">#FF3C4A66</color>
     <color name="market_widget_text">#FFE8EAED</color>
 
+    <!-- Chat Box 的 key 开关：夜间深青底 + 浅青字 -->
+    <color name="chat_key_bg">#FF14302B</color>
+    <color name="chat_key_text">#FF9FE3D8</color>
+    <color name="chat_key_stroke">#FF2C4F4A</color>
+
     <color name="lan_card">#FF1E1E1E</color>
     <color name="lan_panel">#FF252A2E</color>
     <color name="lan_stroke">#FF455A64</color>

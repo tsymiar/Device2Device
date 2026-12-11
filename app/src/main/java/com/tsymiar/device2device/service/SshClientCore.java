@@ -52,6 +52,9 @@ public final class SshClientCore {
     private SshClient client;
     private ClientSession session;
     private ChannelShell shellChannel;
+    /** 当前 PTY 尺寸（列/行），与屏幕显示尺寸保持一致 */
+    private volatile int ptyCols = 120;
+    private volatile int ptyRows = 40;
     private volatile OutputStream shellIn;   // 写入对端
     private InputStream shellOut;   // 读取对端
     private Thread pumpThread;
@@ -113,11 +116,18 @@ public final class SshClientCore {
     /** 兼容旧调用：密码认证 */
     public void connect(Context context, String host, int port, String user, String password)
             throws Exception {
-        connect(context, host, port, user, Auth.password(password));
+        connect(context, host, port, user, Auth.password(password), 0, 0);
+    }
+
+    /** 兼容旧调用：PTY 用默认 120x40 */
+    public void connect(Context context, String host, int port, String user, Auth auth)
+            throws Exception {
+        connect(context, host, port, user, auth, 0, 0);
     }
 
     /** 连接 + 认证 + 打开交互 shell；阻塞网络操作，须在后台线程调用 */
-    public void connect(Context context, String host, int port, String user, Auth auth)
+    public void connect(Context context, String host, int port, String user, Auth auth,
+                        int ptyCols, int ptyRows)
             throws Exception {
         SshServerCore.installAndroidHooks(context.getApplicationContext());
         SshClient sshClient = SshClient.setUpDefaultClient();
@@ -164,11 +174,15 @@ public final class SshClientCore {
             }
             s.auth().verify(AUTH_TIMEOUT_MS);
 
-            // 请求 PTY：由服务端回显输入，app 不再本地回显。宽一点减少长行折行。
+            // 请求 PTY：由服务端回显输入，app 不再本地回显。
+            // 列数必须与屏幕实际可显示列数一致：服务端按这个宽度做折行与光标算术，
+            // 宽度不匹配时上下键历史重绘会错位、长命令折行位置对不上。
+            ptyCols = Math.max(20, ptyCols > 0 ? ptyCols : 120);
+            ptyRows = Math.max(5, ptyRows > 0 ? ptyRows : 40);
             ChannelShell shell = s.createShellChannel();
             shell.setPtyType("xterm-256color");
-            shell.setPtyColumns(120);
-            shell.setPtyLines(40);
+            shell.setPtyColumns(ptyCols);
+            shell.setPtyLines(ptyRows);
             shell.open().verify(SHELL_TIMEOUT_MS);
 
             client = sshClient;
@@ -319,6 +333,26 @@ public final class SshClientCore {
         }, "ssh-client-pump");
         pumpThread.setDaemon(true);
         pumpThread.start();
+    }
+
+    /** 会话中途调整 PTY 尺寸（发 window-change，服务端收到后按新宽度重排）；未连接时忽略 */
+    public void resizePty(int cols, int rows) {
+        ChannelShell ch = shellChannel;
+        if (ch == null) {
+            return;
+        }
+        cols = Math.max(20, cols);
+        rows = Math.max(5, rows);
+        if (cols == ptyCols && rows == ptyRows) {
+            return;
+        }
+        try {
+            ch.sendWindowChange(cols, rows, 0, 0);
+            ptyCols = cols;
+            ptyRows = rows;
+        } catch (Exception e) {
+            Log.w(TAG, "sendWindowChange failed", e);
+        }
     }
 
     public void disconnect() {

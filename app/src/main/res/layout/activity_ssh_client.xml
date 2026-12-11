@@ -155,22 +155,19 @@
                     android:textSize="12sp"
                     android:typeface="monospace" />
 
-                <!-- 输入框嵌在终端里：点终端任意空白处即聚焦这里，像 JuiceSSH 一样直接在终端打字 -->
-                <AutoCompleteTextView
+                <!-- 终端输入捕获框：本身完全透明，只负责接键盘并把每个字符实时转发给服务端，
+                     输入内容由服务端 PTY 回显到上面的 tv_output。保留极小高度以便聚焦。 -->
+                <com.tsymiar.device2device.view.TerminalInputEditText
                     android:id="@+id/et_cmd"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
                     android:background="@null"
-                    android:hint="@string/ssh_client_command"
-                    android:textColor="@color/ssh_output_text"
-                    android:textSize="11sp"
-                    android:typeface="monospace"
+                    android:textColor="@android:color/transparent"
+                    android:textCursorDrawable="@null"
+                    android:textSize="1sp"
                     android:enabled="false"
                     android:imeOptions="actionSend"
-                    android:inputType="text"
-                    android:completionThreshold="1"
-                    android:dropDownHeight="96dp" />
+                    android:inputType="text" />
             </LinearLayout>
         </ScrollView>
 
@@ -185,7 +182,7 @@
             <Button
                 android:id="@+id/key_enter"
                 style="@style/CtrlKeyAccent"
-                android:text="↵ 发送" />
+                android:text="发送" />
         </FrameLayout>
 
         <!-- 隐藏后留下的恢复入口 -->

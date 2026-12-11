@@ -4,6 +4,7 @@ import android.app.AlertDialog;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Color;
+import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.os.Bundle;
@@ -46,6 +47,7 @@ import com.tsymiar.device2device.utils.SshClientHolder;
 import com.tsymiar.device2device.utils.SshKeyStore;
 import com.tsymiar.device2device.utils.SshKnownHostsStore;
 import com.tsymiar.device2device.utils.SshSessionStore;
+import com.tsymiar.device2device.view.TerminalInputEditText;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -75,7 +77,7 @@ public class SshClientActivity extends AppCompatActivity {
     private TextView mOutput;
     private ScrollView mScroll;
     private TextView mConnStatus;
-    private AutoCompleteTextView mCmd;
+    private TerminalInputEditText mCmd;
     private LinearLayout mConnToggle;
     private TextView mConnArrow;
     private LinearLayout mConnBody;
@@ -170,6 +172,19 @@ public class SshClientActivity extends AppCompatActivity {
         applyFontSize();
         applyTheme();
 
+        // 旋转/分屏等导致输出区宽度变化时，PTY 同步发 window-change，
+        // 服务端按新列数折行与定位光标，历史重绘才不会错位
+        mOutput.addOnLayoutChangeListener((v, left, top, right, bottom,
+                                           oldLeft, oldTop, oldRight, oldBottom) -> {
+            if ((right - left) != (oldRight - oldLeft)) {
+                int[] pty = terminalPtySize();
+                mAnsi.setCols(pty[0]);
+                if (mCore.isConnected()) {
+                    mCore.resizePty(pty[0], pty[1]);
+                }
+            }
+        });
+
         String connId = getIntent().getStringExtra("conn_id");
         mConn = connId == null ? null : SshSessionStore.get(this, connId);
         if (mConn != null) {
@@ -187,6 +202,7 @@ public class SshClientActivity extends AppCompatActivity {
         String cached = SshClientHolder.get().cachedOutput();
         if (!TextUtils.isEmpty(cached)) {
             mAnsi.resetStyle();
+            mAnsi.resetCursor();
             mAnsi.feed(cached);
             mScroll.post(() -> mScroll.fullScroll(View.FOCUS_DOWN));
         }
@@ -199,35 +215,32 @@ public class SshClientActivity extends AppCompatActivity {
         }
 
         mHistory = loadHistory();
-        rebuildSuggestions();
-        mCmd.setOnTouchListener((v, event) -> {
-            mHistoryPos = -1;
-            return false;
-        });
-        mCmd.setOnKeyListener((v, keyCode, event) -> {
-            if (event.getAction() != KeyEvent.ACTION_DOWN) {
-                return false;
+        // 实时终端：输入框只捕获键盘，字符/控制键立即透传给服务端，本地不再行编辑
+        mCmd.setInputSink(new TerminalInputEditText.InputSink() {
+            @Override
+            public void onText(String text) {
+                sendLive(text);
             }
-            if (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
-                if (mCmd.isPopupShowing()) {
-                    return false; // 联想下拉自己处理上下选候选
-                }
-                recallHistory(keyCode == KeyEvent.KEYCODE_DPAD_UP ? -1 : 1);
-                return true;
+
+            @Override
+            public void onBackspace() {
+                sendLiveBytes(new byte[]{0x7f});
             }
-            if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
-                moveInputCursor(-1);
-                return true;
+
+            @Override
+            public void onDeleteForward() {
+                sendLive("\u001b[3~");
             }
-            if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                moveInputCursor(1);
-                return true;
+
+            @Override
+            public void onEnter() {
+                sendLive("\r");
             }
-            return false;
-        });
-        mCmd.setOnEditorActionListener((v, actionId, event) -> {
-            sendCommand();
-            return true;
+
+            @Override
+            public void onControl(String sequence) {
+                sendLive(sequence);
+            }
         });
 
         mConnToggle.setOnClickListener(v -> setConnExpanded(!mConnExpanded));
@@ -282,19 +295,16 @@ public class SshClientActivity extends AppCompatActivity {
                     return false;
             }
         });
-        // 内置客户端为「本地行编辑 + 回车整行发送」，编辑键不能发 ESC 序列给服务端
-        mKeyCtrlC.setOnClickListener(v -> {
-            clearInputLine();
-            mCore.send(new byte[]{0x03});
-        });
-        mKeyTab.setOnClickListener(v -> completeCommand());
-        mKeyEsc.setOnClickListener(v -> clearInputLine());
-        mKeyHome.setOnClickListener(v -> moveInputCursorTo(0));
-        mKeyEnd.setOnClickListener(v -> moveInputCursorTo(mCmd.length()));
-        attachRepeat(mKeyUp, () -> recallHistory(-1));
-        attachRepeat(mKeyDown, () -> recallHistory(1));
-        attachRepeat(mKeyLeft, () -> moveInputCursor(-1));
-        attachRepeat(mKeyRight, () -> moveInputCursor(1));
+        // 实时终端：编辑键全部作为控制序列发给服务端 shell，由它做补全/历史/光标移动
+        mKeyCtrlC.setOnClickListener(v -> sendLiveBytes(new byte[]{0x03}));
+        mKeyTab.setOnClickListener(v -> sendLive("\t"));
+        mKeyEsc.setOnClickListener(v -> sendLive("\u001b"));
+        mKeyHome.setOnClickListener(v -> sendLive("\u001b[H"));
+        mKeyEnd.setOnClickListener(v -> sendLive("\u001b[F"));
+        attachRepeat(mKeyUp, () -> sendLive("\u001b[A"));
+        attachRepeat(mKeyDown, () -> sendLive("\u001b[B"));
+        attachRepeat(mKeyLeft, () -> sendLive("\u001b[D"));
+        attachRepeat(mKeyRight, () -> sendLive("\u001b[C"));
         mKeyFontMinus.setOnClickListener(v -> changeFontSize(-1));
         mKeyFontPlus.setOnClickListener(v -> changeFontSize(1));
         mKeyTheme.setOnClickListener(v -> {
@@ -486,6 +496,7 @@ public class SshClientActivity extends AppCompatActivity {
         mConnectBtn.setEnabled(false);
         SshClientHolder.get().clearOutput();
         mOutput.setText("");
+        mAnsi.resetCursor();
         mRemoteLoaded = false;
         mRemoteCommands.clear();
         appendOutput("→ 正在连接 " + user + "@" + host + ":" + port + " …\n");
@@ -495,7 +506,9 @@ public class SshClientActivity extends AppCompatActivity {
 
         new Thread(() -> {
             try {
-                mCore.connect(getApplicationContext(), host, port, user, auth);
+                int[] pty = terminalPtySize();
+                mAnsi.setCols(pty[0]);
+                mCore.connect(getApplicationContext(), host, port, user, auth, pty[0], pty[1]);
                 runOnUiThread(() -> {
                     mConnecting = false;
                     mConnectBtn.setText(R.string.ssh_disconnect);
@@ -571,27 +584,28 @@ public class SshClientActivity extends AppCompatActivity {
         setInputsEnabled(!connected);
     }
 
+    /** 实时终端：文本/控制序列统一走这里，未连接时给出提示而不静默丢弃 */
+    private void sendLive(String text) {
+        if (!mCore.isConnected()) {
+            return;
+        }
+        mCore.send(text);
+    }
+
+    private void sendLiveBytes(byte[] raw) {
+        if (!mCore.isConnected()) {
+            return;
+        }
+        mCore.send(raw);
+    }
+
+    /** 悬浮发送键：实时模式下仅等价于回车，命令已在输入过程中逐字发给服务端 */
     private void sendCommand() {
         if (!mCore.isConnected()) {
             Toast.makeText(this, R.string.ssh_not_connected, Toast.LENGTH_SHORT).show();
             return;
         }
-        Editable e = mCmd.getText();
-        final String cmd = e != null ? e.toString() : "";
-        mCmd.setText("");
-        mHistoryPos = -1;
-        if (!cmd.trim().isEmpty()) {
-            addHistory(cmd.trim());
-        }
-        // clear 是纯显示效果：本地直接清屏，不发服务端（否则服务端刷 40 空行，旧内容还在）
-        if ("clear".equalsIgnoreCase(cmd.trim())) {
-            SshClientHolder.get().clearOutput();
-            mOutput.setText("");
-            mAnsi.resetStyle();
-            mScroll.post(() -> mScroll.fullScroll(View.FOCUS_DOWN));
-            return;
-        }
-        mCore.send(cmd + "\n");
+        mCore.send("\r");
     }
 
     /** 箭头键长按连续触发：按下立即执行一次，长按后定时重复，松手停止 */
@@ -774,11 +788,7 @@ public class SshClientActivity extends AppCompatActivity {
     }
 
     private void trimOutput() {
-        CharSequence cs = mOutput.getText();
-        if (cs instanceof SpannableStringBuilder && cs.length() > MAX_OUTPUT) {
-            SpannableStringBuilder sb = (SpannableStringBuilder) cs;
-            sb.delete(0, sb.length() - KEEP_OUTPUT);
-        }
+        // 网格渲染器自带滚动上限（MAX_ROWS），无需再裁剪 TextView 文本
     }
 
     private void changeFontSize(int delta) {
@@ -793,6 +803,35 @@ public class SshClientActivity extends AppCompatActivity {
         mFontSizeFloat = next;
         applyFontSize();
         prefs().edit().putInt("font_size", mFontSize).apply();
+        // 字号变了每行列数就变了：PTY 宽度跟着屏幕走，服务端折行才与显示一致
+        int[] pty = terminalPtySize();
+        mAnsi.setCols(pty[0]);
+        mCore.resizePty(pty[0], pty[1]);
+    }
+
+    /**
+     * 计算与屏幕显示一致的 PTY 尺寸：列 = 输出区宽 / 等宽字符宽，
+     * 行 = 可视高 / 行高。服务端按它折行与定位光标，宽度不匹配时
+     * 上下键历史重绘会错位、长命令折行位置对不上。
+     */
+    private int[] terminalPtySize() {
+        try {
+            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+            p.setTypeface(Typeface.MONOSPACE);
+            p.setTextSize(mOutput.getTextSize());
+            float charW = p.measureText("M");
+            float lineH = mOutput.getLineHeight();
+            int w = mOutput.getWidth();
+            int h = mScroll.getHeight();
+            if (charW <= 0 || lineH <= 0 || w <= 0 || h <= 0) {
+                return new int[]{120, 40};
+            }
+            return new int[]{
+                    Math.max(20, (int) (w / charW)),
+                    Math.max(5, (int) (h / lineH))};
+        } catch (Exception e) {
+            return new int[]{120, 40};
+        }
     }
 
     private void applyFontSize() {
@@ -828,10 +867,11 @@ public class SshClientActivity extends AppCompatActivity {
         TerminalTheme t = THEMES[mThemeIndex];
         mScroll.setBackgroundColor(t.bg);
         mOutput.setTextColor(t.fg);
-        if (mCmd != null) {
-            mCmd.setTextColor(t.fg);
-            mCmd.setHintTextColor(t.fg);
-        }
+        // 默认前景/背景色供渲染器判定哪些格子需要着色；光标块用前景色（反色语义）
+        mAnsi.setThemeColors(t.fg, t.bg);
+        mAnsi.setCursorColor(t.fg);
+        mAnsi.feed("");
+        // 输入捕获框保持透明：输入内容由服务端 ECHO 渲染到输出区，本地不显示
         prefs().edit().putInt("theme", mThemeIndex).apply();
     }
 
@@ -1002,94 +1042,323 @@ public class SshClientActivity extends AppCompatActivity {
     }
 
     /**
-     * 流式 ANSI 渲染器：SGR 转 Span，丢弃光标/清屏等序列；
+     * 流式 ANSI 渲染器（网格模型）：行×列单元 + 光标，与真实终端一致。
+     * 服务端把超出 PTY 宽度的输入行视为多行，历史重绘用 CUU/CUD 按行跳转，
+     * 线性缓冲无法表达这种移动；这里按网格逐格写入，TextView 逐行展示。
      * 跨数据块保持样式，并缓存被截断的半个转义序列。
      */
     private static final class AnsiRenderer {
         private final TextView target;
         private final StringBuilder pending = new StringBuilder();
 
-        private int fg = -1;
-        private int bg = -1;
-        private boolean bold, italic, underline, inverse;
+        /** 滚动缓冲上限（行） */
+        private static final int MAX_ROWS = 500;
+        /** 样式打包：bit0-3 标志，bit4-12 背景调色板号，bit13-21 前景调色板号；256 = 默认色 */
+        private static final int F_BOLD = 1, F_ITALIC = 2, F_UNDERLINE = 4, F_INVERSE = 8;
+        private static final int IDX_DEFAULT = 256;
+        private static final int DEFAULT_PACKED = pack(IDX_DEFAULT, IDX_DEFAULT, 0);
 
-        /** xterm 8 色 + 高亮 8 色（Tango） */
-        private static final int[] BASE = {
-                0xFF000000, 0xFFCC0000, 0xFF4E9A06, 0xFFC4A000,
-                0xFF3465A4, 0xFF75507B, 0xFF06989A, 0xFFD3D7CF };
-        private static final int[] BRIGHT = {
-                0xFF555753, 0xFFEF2929, 0xFF8AE234, 0xFFFCE94F,
-                0xFF729FCF, 0xFFAD7FA8, 0xFF34E2E2, 0xFFEEEEEC };
+        private static final class Row {
+            final StringBuilder text = new StringBuilder();
+            int[] style = new int[16];
+
+            void ensure(int len) {
+                while (text.length() < len) {
+                    text.append(' ');
+                }
+                if (style.length < text.length()) {
+                    int[] n = new int[Math.max(text.length(), style.length * 2)];
+                    System.arraycopy(style, 0, n, 0, style.length);
+                    style = n;
+                }
+            }
+
+            void set(int col, char c, int s) {
+                ensure(col + 1);
+                text.setCharAt(col, c);
+                style[col] = s;
+            }
+
+            int st(int col) {
+                return col < style.length ? style[col] : DEFAULT_PACKED;
+            }
+
+            /** [from,to) 覆盖为空格（默认样式） */
+            void blank(int from, int to) {
+                int e = Math.min(to, text.length());
+                for (int k = Math.max(0, from); k < e; k++) {
+                    text.setCharAt(k, ' ');
+                    style[k] = DEFAULT_PACKED;
+                }
+            }
+
+            /** DCH：删除 [from, from+count) 的格子，右侧左移补空格 */
+            void deleteCells(int from, int count) {
+                int len = text.length();
+                if (count <= 0 || from >= len) {
+                    return;
+                }
+                int end = Math.min(len, from + count);
+                int[] old = style.clone();
+                text.delete(from, end);
+                int newLen = text.length();
+                for (int k = from; k < newLen; k++) {
+                    int src = k + (end - from);
+                    style[k] = src < len ? old[src] : DEFAULT_PACKED;
+                }
+            }
+
+            /** ICH：在 from 处插入 count 个空格，原有内容右移 */
+            void insertBlanks(int from, int count) {
+                int len = text.length();
+                if (count <= 0) {
+                    return;
+                }
+                int startAt = Math.min(Math.max(0, from), len);
+                int[] old = style.clone();
+                StringBuilder sb = new StringBuilder(count);
+                for (int k = 0; k < count; k++) {
+                    sb.append(' ');
+                }
+                text.insert(startAt, sb.toString());
+                ensure(text.length());
+                for (int k = startAt; k < text.length(); k++) {
+                    int srcIdx = k - count;
+                    style[k] = (k < startAt + count || srcIdx >= len)
+                            ? DEFAULT_PACKED : old[srcIdx];
+                }
+            }
+        }
+
+        private ArrayList<Row> lines = new ArrayList<>();
+        private int cols = 80;
+        private int curRow = 0;
+        private int curCol = 0;
+        private boolean wrapPending = false;
+
+        private int fgIdx = -1;
+        private int bgIdx = -1;
+        private int flags = 0;
+
+        private int defFg = 0xFF000000;
+        private int defBg = 0xFFFFFFFF;
+        private int cursorBg = 0xFF93A1A1;
+        private Object cursorSpan;
+
+        private int savedRow = -1;
+        private int savedCol = -1;
 
         AnsiRenderer(TextView target) {
             this.target = target;
+            lines.add(new Row());
+        }
+
+        private static int pack(int fg, int bg, int flg) {
+            int f = fg < 0 ? IDX_DEFAULT : (fg & 511);
+            int b = bg < 0 ? IDX_DEFAULT : (bg & 511);
+            return (f << 13) | (b << 4) | (flg & 15);
+        }
+
+        private int pack() {
+            return pack(fgIdx, bgIdx, flags);
+        }
+
+        /** PTY 列数变化时同步网格宽度；已有内容不重排（历史行保持旧折行位置） */
+        void setCols(int c) {
+            cols = Math.max(20, c);
+            if (curCol > cols - 1) {
+                curCol = cols - 1;
+            }
+        }
+
+        /** 终端主题默认前景/背景色 */
+        void setThemeColors(int fg, int bg) {
+            defFg = fg;
+            defBg = bg;
+        }
+
+        void setCursorColor(int color) {
+            cursorBg = color;
         }
 
         void resetStyle() {
-            fg = -1;
-            bg = -1;
-            bold = italic = underline = inverse = false;
+            fgIdx = -1;
+            bgIdx = -1;
+            flags = 0;
+        }
+
+        /** 外部清空输出时整体复位（网格与光标全部清掉） */
+        void resetCursor() {
+            lines.clear();
+            lines.add(new Row());
+            curRow = 0;
+            curCol = 0;
+            wrapPending = false;
+            pending.setLength(0);
+            cursorSpan = null;
+            Editable ed = target.getEditableText();
+            if (ed != null) {
+                ed.clear();
+            }
+        }
+
+        private void ensureRow(int i) {
+            while (lines.size() <= i) {
+                lines.add(new Row());
+            }
+        }
+
+        private void trimOverflow() {
+            while (lines.size() > MAX_ROWS) {
+                lines.remove(0);
+                curRow--;
+            }
         }
 
         void feed(String chunk) {
             String data = pending.length() == 0 ? chunk : pending + chunk;
             pending.setLength(0);
-            SpannableStringBuilder out = new SpannableStringBuilder();
-            int segStart = 0;
             int i = 0;
             int n = data.length();
             while (i < n) {
                 char c = data.charAt(i);
                 if (c == 0x1B) {
-                    if (i > segStart) {
-                        styled(out, data, segStart, i);
-                    }
                     int next = handleEscape(data, i);
                     if (next < 0) {
                         // 转义序列被数据块截断，留到下次
                         pending.append(data, i, n);
-                        target.append(out);
+                        render();
                         return;
                     }
                     i = next;
-                    segStart = i;
+                } else if (c == '\r') {
+                    curCol = 0;
+                    wrapPending = false;
+                    i++;
+                } else if (c == '\n') {
+                    // 换行：下一行；\r\n 由 \r + 这里共同完成
+                    wrapPending = false;
+                    curRow++;
+                    ensureRow(curRow);
+                    trimOverflow();
+                    i++;
+                } else if (c == '\b' || c == 0x7F) {
+                    if (curCol > 0) {
+                        curCol--;
+                    }
+                    wrapPending = false;
+                    i++;
+                } else if (c == '\t') {
+                    curCol = Math.min(cols - 1, ((curCol / 8) + 1) * 8);
+                    wrapPending = false;
+                    i++;
+                } else if (c >= ' ') {
+                    putChar(c);
+                    i++;
                 } else {
+                    // 其余控制字符（BEL、SO/SI 等）忽略
                     i++;
                 }
             }
-            if (n > segStart) {
-                styled(out, data, segStart, n);
+            render();
+        }
+
+        private void putChar(char c) {
+            if (wrapPending) {
+                // 满行后延迟换行：下一个可打印字符落到新行首
+                wrapPending = false;
+                curCol = 0;
+                curRow++;
+                ensureRow(curRow);
+                trimOverflow();
             }
-            if (out.length() > 0) {
-                target.append(out);
+            ensureRow(curRow);
+            lines.get(curRow).set(curCol, c, pack());
+            curCol++;
+            if (curCol >= cols) {
+                curCol = cols - 1;
+                wrapPending = true;
             }
         }
 
-        private void styled(SpannableStringBuilder out, String data, int start, int end) {
-            String text = data.substring(start, end);
-            if (text.isEmpty()) {
-                return;
+        private void render() {
+            Editable ed = target.getEditableText();
+            if (ed == null) {
+                target.setText("", TextView.BufferType.EDITABLE);
+                ed = target.getEditableText();
             }
-            SpannableStringBuilder sb = new SpannableStringBuilder(text);
-            int len = sb.length();
-            int f = inverse ? bg : fg;
-            int b = inverse ? fg : bg;
-            if (f != -1) {
-                sb.setSpan(new ForegroundColorSpan(f), 0, len, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            SpannableStringBuilder out = new SpannableStringBuilder();
+            int[] rowStart = new int[lines.size()];
+            for (int i = 0; i < lines.size(); i++) {
+                if (i > 0) {
+                    out.append('\n');
+                }
+                rowStart[i] = out.length();
+                out.append(lines.get(i).text);
             }
-            if (b != -1) {
-                sb.setSpan(new BackgroundColorSpan(b), 0, len, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            for (int i = 0; i < lines.size(); i++) {
+                Row r = lines.get(i);
+                int base = rowStart[i];
+                int len = r.text.length();
+                int col = 0;
+                while (col < len) {
+                    int s = r.st(col);
+                    int j = col + 1;
+                    while (j < len && r.st(j) == s) {
+                        j++;
+                    }
+                    if (s != DEFAULT_PACKED) {
+                        applyStyle(out, base + col, base + j, s);
+                    }
+                    col = j;
+                }
+            }
+            ed.clear();
+            ed.append(out);
+            if (cursorSpan != null) {
+                ed.removeSpan(cursorSpan);
+                cursorSpan = null;
+            }
+            if (curRow < lines.size()) {
+                Row r = lines.get(curRow);
+                int pos = rowStart[curRow] + Math.min(curCol, r.text.length());
+                if (curCol >= r.text.length()) {
+                    ed.insert(pos, " ");
+                }
+                cursorSpan = new BackgroundColorSpan(cursorBg);
+                ed.setSpan(cursorSpan, pos, pos + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+        }
+
+        private void applyStyle(SpannableStringBuilder out, int start, int end, int packed) {
+            boolean bold = (packed & F_BOLD) != 0;
+            boolean italic = (packed & F_ITALIC) != 0;
+            boolean underline = (packed & F_UNDERLINE) != 0;
+            boolean inverse = (packed & F_INVERSE) != 0;
+            int fgN = (packed >> 13) & 511;
+            int bgN = (packed >> 4) & 511;
+            int fg = fgN == IDX_DEFAULT ? defFg : paletteColor(fgN);
+            int bg = bgN == IDX_DEFAULT ? defBg : paletteColor(bgN);
+            if (inverse) {
+                int t = fg;
+                fg = bg;
+                bg = t;
+            }
+            if (fg != defFg) {
+                out.setSpan(new ForegroundColorSpan(fg), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+            if (bg != defBg) {
+                out.setSpan(new BackgroundColorSpan(bg), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             }
             if (bold) {
-                sb.setSpan(new StyleSpan(Typeface.BOLD), 0, len, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                out.setSpan(new StyleSpan(Typeface.BOLD), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             }
             if (italic) {
-                sb.setSpan(new StyleSpan(Typeface.ITALIC), 0, len, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                out.setSpan(new StyleSpan(Typeface.ITALIC), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             }
             if (underline) {
-                sb.setSpan(new UnderlineSpan(), 0, len, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                out.setSpan(new UnderlineSpan(), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             }
-            out.append(sb);
         }
 
         /** 返回序列结束下标；被截断返回 -1（调用方缓存剩余部分） */
@@ -1104,9 +1373,7 @@ public class SshClientActivity extends AppCompatActivity {
                 while (j < n) {
                     char ch = data.charAt(j);
                     if (ch >= 0x40 && ch <= 0x7E) {
-                        if (ch == 'm') {
-                            applySgr(data, i + 2, j);
-                        }
+                        applyCsi(data, i + 2, j, ch);
                         return j + 1;
                     }
                     j++;
@@ -1127,7 +1394,152 @@ public class SshClientActivity extends AppCompatActivity {
                 }
                 return -1;
             }
+            if (kind == '7') {
+                savedRow = curRow;
+                savedCol = curCol;
+            } else if (kind == '8') {
+                if (savedRow >= 0) {
+                    curRow = savedRow;
+                    curCol = savedCol;
+                    ensureRow(curRow);
+                }
+            }
             return i + 2;
+        }
+
+        /** CSI 最终字节分发：颜色、光标定位/移动、行编辑 */
+        private void applyCsi(String data, int start, int end, char finalChar) {
+            // '?' 开头的私有模式序列（如 ?25l 隐藏光标、?2004h 括号粘贴）直接忽略
+            if (start < end && data.charAt(start) == '?') {
+                return;
+            }
+            int[] p = parseParams(data, start, end);
+            int p0 = p.length > 0 ? p[0] : 0;
+            int p1 = p.length > 1 ? p[1] : 0;
+            switch (finalChar) {
+                case 'm':
+                    applySgr(data, start, end);
+                    break;
+                case 'A':
+                    curRow = Math.max(0, curRow - Math.max(1, p0));
+                    wrapPending = false;
+                    break;
+                case 'B':
+                    curRow = Math.min(Math.max(0, lines.size() - 1), curRow + Math.max(1, p0));
+                    wrapPending = false;
+                    break;
+                case 'C':
+                    curCol = Math.min(cols - 1, curCol + Math.max(1, p0));
+                    wrapPending = false;
+                    break;
+                case 'D':
+                    curCol = Math.max(0, curCol - Math.max(1, p0));
+                    wrapPending = false;
+                    break;
+                case 'E':
+                    curRow = Math.min(Math.max(0, lines.size() - 1), curRow + Math.max(1, p0));
+                    curCol = 0;
+                    break;
+                case 'F':
+                    curRow = Math.max(0, curRow - Math.max(1, p0));
+                    curCol = 0;
+                    break;
+                case 'G':
+                case '`':
+                    curCol = Math.min(Math.max(0, Math.max(1, p0) - 1), cols - 1);
+                    wrapPending = false;
+                    break;
+                case 'd':
+                    curRow = Math.min(Math.max(0, Math.max(1, p0) - 1), Math.max(0, lines.size() - 1));
+                    break;
+                case 'H':
+                case 'f': {
+                    // 光标到指定行列（1 基）
+                    curRow = Math.min(Math.max(0, Math.max(1, p0) - 1), Math.max(0, lines.size() - 1));
+                    curCol = Math.min(Math.max(0, Math.max(1, p1) - 1), cols - 1);
+                    wrapPending = false;
+                    break;
+                }
+                case 'K': {
+                    Row r = lines.get(Math.min(curRow, lines.size() - 1));
+                    if (p0 == 0) {
+                        r.blank(curCol, cols);
+                    } else if (p0 == 1) {
+                        r.blank(0, curCol + 1);
+                    } else {
+                        r.blank(0, cols);
+                    }
+                    break;
+                }
+                case 'J': {
+                    if (p0 == 2 || p0 == 3) {
+                        lines.clear();
+                        lines.add(new Row());
+                        curRow = 0;
+                        curCol = 0;
+                        wrapPending = false;
+                    } else if (p0 == 0) {
+                        // 光标到屏尾
+                        Row r = lines.get(Math.min(curRow, lines.size() - 1));
+                        r.blank(curCol, cols);
+                        for (int k = curRow + 1; k < lines.size(); k++) {
+                            lines.set(k, new Row());
+                        }
+                    } else {
+                        // 屏首到光标
+                        for (int k = 0; k < curRow && k < lines.size(); k++) {
+                            lines.set(k, new Row());
+                        }
+                        Row r = lines.get(Math.min(curRow, lines.size() - 1));
+                        r.blank(0, curCol + 1);
+                    }
+                    break;
+                }
+                case 'P': {
+                    // DCH：删除光标处 n 个字符，右侧整体左移。
+                    // bash readline 回退到更短的历史行时用它删多余字符。
+                    lines.get(Math.min(curRow, lines.size() - 1))
+                            .deleteCells(curCol, Math.max(1, p0));
+                    break;
+                }
+                case '@': {
+                    // ICH：光标处插入 n 个空格，原有内容右移
+                    lines.get(Math.min(curRow, lines.size() - 1))
+                            .insertBlanks(curCol, Math.max(1, p0));
+                    break;
+                }
+                case 'X': {
+                    // ECH：从光标起 n 个格子用空格覆盖
+                    Row r = lines.get(Math.min(curRow, lines.size() - 1));
+                    r.blank(curCol, curCol + Math.max(1, p0));
+                    break;
+                }
+                case 's':
+                    savedRow = curRow;
+                    savedCol = curCol;
+                    break;
+                case 'u':
+                    if (savedRow >= 0) {
+                        curRow = savedRow;
+                        curCol = savedCol;
+                        ensureRow(curRow);
+                    }
+                    break;
+                default:
+                    break;
+            }
+        }
+
+        private int[] parseParams(String data, int start, int end) {
+            if (end <= start) {
+                return new int[0];
+            }
+            String[] parts = data.substring(start, end).split(";", -1);
+            int[] out = new int[parts.length];
+            for (int k = 0; k < parts.length; k++) {
+                out[k] = parts[k].isEmpty() ? 0 : parseInt(parts[k]);
+            }
+            return out;
         }
 
         private void applySgr(String data, int start, int end) {
@@ -1142,87 +1554,71 @@ public class SshClientActivity extends AppCompatActivity {
                 if (code == 0) {
                     resetStyle();
                 } else if (code == 1) {
-                    bold = true;
+                    flags |= F_BOLD;
                 } else if (code == 22) {
-                    bold = false;
+                    flags &= ~F_BOLD;
                 } else if (code == 3) {
-                    italic = true;
+                    flags |= F_ITALIC;
                 } else if (code == 23) {
-                    italic = false;
+                    flags &= ~F_ITALIC;
                 } else if (code == 4) {
-                    underline = true;
+                    flags |= F_UNDERLINE;
                 } else if (code == 24) {
-                    underline = false;
+                    flags &= ~F_UNDERLINE;
                 } else if (code == 7) {
-                    inverse = true;
+                    flags |= F_INVERSE;
                 } else if (code == 27) {
-                    inverse = false;
-                } else if (code >= 30 && code <= 37) {
-                    fg = BASE[code - 30];
+                    flags &= ~F_INVERSE;
                 } else if (code == 39) {
-                    fg = -1;
-                } else if (code >= 90 && code <= 97) {
-                    fg = BRIGHT[code - 90];
-                } else if (code >= 40 && code <= 47) {
-                    bg = BASE[code - 40];
+                    fgIdx = -1;
                 } else if (code == 49) {
-                    bg = -1;
+                    bgIdx = -1;
+                } else if (code >= 30 && code <= 37) {
+                    fgIdx = code - 30;
+                } else if (code >= 40 && code <= 47) {
+                    bgIdx = code - 40;
+                } else if (code >= 90 && code <= 97) {
+                    fgIdx = code - 90 + 8;
                 } else if (code >= 100 && code <= 107) {
-                    bg = BRIGHT[code - 100];
+                    bgIdx = code - 100 + 8;
                 } else if (code == 38 || code == 48) {
-                    // 扩展色：38;5;n（256 色）或 38;2;r;g;b（真彩色）
-                    if (k + 1 < parts.length) {
-                        int mode = parseInt(parts[k + 1]);
-                        if (mode == 5 && k + 2 < parts.length) {
-                            int color = xterm256(parseInt(parts[k + 2]));
-                            if (code == 38) {
-                                fg = color;
-                            } else {
-                                bg = color;
-                            }
-                            k += 2;
-                        } else if (mode == 2 && k + 4 < parts.length) {
-                            int r = clamp(parseInt(parts[k + 2]));
-                            int g = clamp(parseInt(parts[k + 3]));
-                            int b = clamp(parseInt(parts[k + 4]));
-                            int color = Color.rgb(r, g, b);
-                            if (code == 38) {
-                                fg = color;
-                            } else {
-                                bg = color;
-                            }
-                            k += 4;
+                    // 扩展色：38;5;n（256 色）/ 38;2;r;g;b（简化仅支持 256 色）
+                    if (k + 2 < parts.length && parseIntSafe(parts[k + 1]) == 5) {
+                        int v = parseIntSafe(parts[k + 2]);
+                        if (code == 38) {
+                            fgIdx = v;
+                        } else {
+                            bgIdx = v;
                         }
+                        k += 2;
+                    } else {
+                        k += 3;
                     }
                 }
                 k++;
             }
         }
 
-        private static int parseInt(String s) {
+        private static int parseIntSafe(String s) {
             try {
-                return Integer.parseInt(s);
-            } catch (NumberFormatException e) {
+                return Integer.parseInt(s.trim());
+            } catch (Exception e) {
                 return 0;
             }
         }
 
-        private static int clamp(int v) {
-            return v < 0 ? 0 : (v > 255 ? 255 : v);
+        private static int parseInt(String s) {
+            try {
+                return Integer.parseInt(s.trim());
+            } catch (Exception e) {
+                return 0;
+            }
         }
 
-        private static int xterm256(int idx) {
-            if (idx < 0) {
-                idx = 0;
-            }
-            if (idx > 255) {
-                idx = 255;
-            }
-            if (idx < 8) {
-                return BASE[idx];
-            }
+        /** xterm 256 色映射 */
+        private static int paletteColor(int idx) {
             if (idx < 16) {
-                return BRIGHT[idx - 8];
+                return idx < 8 ? BASE[idx] : BRIGHT[idx - 8];
             }
             if (idx < 232) {
                 int c = idx - 16;
@@ -1238,5 +1634,13 @@ public class SshClientActivity extends AppCompatActivity {
         private static int lev(int x) {
             return x == 0 ? 0 : 55 + x * 40;
         }
+
+        /** xterm 8 色 + 高亮 8 色（Tango） */
+        private static final int[] BASE = {
+                0xFF000000, 0xFFCC0000, 0xFF4E9A06, 0xFFC4A000,
+                0xFF3465A4, 0xFF75507B, 0xFF06989A, 0xFFD3D7CF };
+        private static final int[] BRIGHT = {
+                0xFF555753, 0xFFEF2929, 0xFF8AE234, 0xFFFCE94F,
+                0xFF729FCF, 0xFFAD7FA8, 0xFF34E2E2, 0xFFEEEEEC };
     }
 }

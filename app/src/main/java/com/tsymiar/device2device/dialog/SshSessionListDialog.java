@@ -81,9 +81,7 @@ public class SshSessionListDialog {
 
     private void refresh() {
         mSessions = SshSessionStore.all(mActivity);
-        Collections.sort(mSessions, Comparator
-                .comparing((SshConnection c) -> c.group == null ? "" : c.group)
-                .thenComparing(SshConnection::displayName));
+        Collections.sort(mSessions, Comparator.comparing(SshConnection::displayName));
 
         mContainer.removeAllViews();
         if (mSessions.isEmpty()) {
@@ -101,12 +99,6 @@ public class SshSessionListDialog {
                     .inflate(R.layout.item_ssh_connection, mContainer, false);
             ((TextView) item.findViewById(R.id.tv_ssh_session_name)).setText(c.displayName());
             ((TextView) item.findViewById(R.id.tv_ssh_session_detail)).setText(detail(c));
-            TextView group = item.findViewById(R.id.tv_ssh_session_group);
-            if (TextUtils.isEmpty(c.group)) {
-                group.setVisibility(View.GONE);
-            } else {
-                group.setText(c.group);
-            }
             item.setOnClickListener(v -> openSession(c));
             item.setOnLongClickListener(v -> {
                 showItemMenu(c);
@@ -117,8 +109,7 @@ public class SshSessionListDialog {
     }
 
     private String detail(SshConnection c) {
-        String auth = c.authType == SshConnection.AUTH_KEY ? "密钥" : "密码";
-        return c.endpoint() + "  ·  " + auth;
+        return c.authType == SshConnection.AUTH_KEY ? "私钥认证" : "密码认证";
     }
 
     private void openSession(SshConnection c) {
@@ -167,8 +158,6 @@ public class SshSessionListDialog {
         View v = LayoutInflater.from(mActivity).inflate(R.layout.dialog_ssh_connection, null);
         mEditorView = v;
 
-        ((EditText) v.findViewById(R.id.et_ssh_name)).setText(conn.name);
-        ((EditText) v.findViewById(R.id.et_ssh_group)).setText(conn.group);
         ((EditText) v.findViewById(R.id.et_ssh_host)).setText(conn.host);
         ((EditText) v.findViewById(R.id.et_ssh_port)).setText(String.valueOf(conn.port));
         ((EditText) v.findViewById(R.id.et_ssh_user)).setText(conn.user);
@@ -251,8 +240,6 @@ public class SshSessionListDialog {
             port = 22;
         }
 
-        mEditing.name = ((EditText) v.findViewById(R.id.et_ssh_name)).getText().toString().trim();
-        mEditing.group = ((EditText) v.findViewById(R.id.et_ssh_group)).getText().toString().trim();
         mEditing.host = host;
         mEditing.port = port;
         mEditing.user = user;

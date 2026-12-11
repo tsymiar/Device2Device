@@ -99,6 +99,10 @@
     <!-- 聊天输入卡片 -->
     <color name="chat_card">#FFFFFFFF</color>
     <color name="chat_card_stroke">#FFE8E8E8</color>
+    <!-- Chat Box 的 key 开关：淡青底 + 深青字，和描边的附件键、实心的发送键拉开层次 -->
+    <color name="chat_key_bg">#FFDFF1EC</color>
+    <color name="chat_key_text">#FF00695C</color>
+    <color name="chat_key_stroke">#FFB2DFDB</color>
 
     <!-- 从布局/样式中抽出的写死色值 -->
     <color name="chart_pull_text">#FF8D00</color>

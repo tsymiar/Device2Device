@@ -55,7 +55,8 @@
             <CheckBox
                 android:id="@+id/cb_file_discover"
                 android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
+                android:layout_height="40dp"
+                android:minHeight="0dp"
                 android:buttonTint="@color/ui_accent"
                 android:text="@string/file_msg_discover_toggle"
                 android:textColor="@color/ui_text_dim"

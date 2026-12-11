@@ -34,12 +34,10 @@ public class SshConnection {
         return c;
     }
 
+    /** 列表/状态统一按 user@host:port 显示，不再依赖会话名称 */
     public String displayName() {
-        if (name != null && !name.trim().isEmpty()) {
-            return name.trim();
-        }
-        String u = user == null ? "" : user;
-        String h = host == null ? "" : host;
+        String u = user == null ? "" : user.trim();
+        String h = host == null ? "" : host.trim();
         return (u.isEmpty() ? "" : u + "@") + h + ":" + port;
     }
 
