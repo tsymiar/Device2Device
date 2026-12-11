@@ -918,6 +918,12 @@ public class ChatBoxDialog extends Dialog {
         etApiKey.setVisibility(mKeyVisible ? View.VISIBLE : View.GONE);
         if (btnKeyMask != null) {
             btnKeyMask.setText(mKeyVisible ? R.string.hide : R.string.chat_api_key_show);
+            // 展开态换成实心主色 + 反白字，收起态回到淡青底 + 深青字，状态一眼可辨
+            btnKeyMask.setBackgroundTintList(android.content.res.ColorStateList.valueOf(
+                    androidx.core.content.ContextCompat.getColor(getContext(),
+                            mKeyVisible ? R.color.ui_accent : R.color.chat_key_bg)));
+            btnKeyMask.setTextColor(androidx.core.content.ContextCompat.getColor(getContext(),
+                    mKeyVisible ? R.color.ui_on_fill : R.color.chat_key_text));
         }
     }
 

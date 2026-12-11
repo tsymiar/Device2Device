@@ -83,9 +83,9 @@ public class TextureActivity extends AppCompatActivity
     private TextView mPathView = null;
     private RadioGroup mModeGroup = null;
     private int mRenderMode = MODE_AUTO;
-    /** Spinner position → item-constant 映射，根据当前模式变化 */
-    private int[] mItemMapping = {0, 1, 2, 3, 4, 6, 5};
-    private ArrayAdapter<CharSequence> mAdapterAuto, mAdapterGpu, mAdapterCpu;
+    /** Spinner position → item 常量映射，随渲染模式与当前文件类型动态重建 */
+    private final List<Integer> mSpinnerItems = new ArrayList<>();
+    private ArrayAdapter<CharSequence> mSpinnerAdapter;
 
     private int mDisplayHeight = 0;
     private int mDisplayWidth = 0;
@@ -125,22 +125,17 @@ public class TextureActivity extends AppCompatActivity
     }
 
     protected void initViews() {
-        // 渲染面板是半透明黑底，系统 spinner 布局是深色文字，这里换成浅字的专用项布局
-        mAdapterAuto = new ArrayAdapter<>(this, R.layout.spinner_item_texture);
-        mAdapterAuto.setDropDownViewResource(R.layout.spinner_item_texture);
-        mAdapterGpu  = new ArrayAdapter<>(this, R.layout.spinner_item_texture);
-        mAdapterGpu.setDropDownViewResource(R.layout.spinner_item_texture);
-        mAdapterCpu  = new ArrayAdapter<>(this, R.layout.spinner_item_texture);
-        mAdapterCpu.setDropDownViewResource(R.layout.spinner_item_texture);
-        for (String s : getResources().getStringArray(R.array.types))     mAdapterAuto.add(s);
-        for (String s : getResources().getStringArray(R.array.types_gpu)) mAdapterGpu.add(s);
-        for (String s : getResources().getStringArray(R.array.types_cpu)) mAdapterCpu.add(s);
+        // 渲染面板是半透明黑底，系统 spinner 布局是深色文字，这里换成浅字的专用项布局。
+        // 选项按「渲染模式 + 当前文件类型」动态生成，见 rebuildSpinnerItems()。
+        mSpinnerAdapter = new ArrayAdapter<>(this, R.layout.spinner_item_texture);
+        mSpinnerAdapter.setDropDownViewResource(R.layout.spinner_item_texture);
 
         mSpinner = findViewById(R.id.spinner);
         if (mSpinner != null) {
-            mSpinner.setAdapter(mAdapterAuto);
+            mSpinner.setAdapter(mSpinnerAdapter);
             mSpinner.setOnItemSelectedListener(this);
         }
+        rebuildSpinnerItems();
 
         Button reload = findViewById(R.id.reload);
         if (reload != null) {
@@ -157,17 +152,13 @@ public class TextureActivity extends AppCompatActivity
             mModeGroup.setOnCheckedChangeListener((group, checkedId) -> {
                 if (checkedId == R.id.mode_auto) {
                     mRenderMode = MODE_AUTO;
-                    mItemMapping = new int[]{0, 1, 2, 3, 4, 6, 5};
-                    setSpinnerAdapter(mAdapterAuto);
                 } else if (checkedId == R.id.mode_gpu) {
                     mRenderMode = MODE_GPU;
-                    mItemMapping = new int[]{0, 1, 2, 6, 5};
-                    setSpinnerAdapter(mAdapterGpu);
                 } else if (checkedId == R.id.mode_cpu) {
                     mRenderMode = MODE_CPU;
-                    mItemMapping = new int[]{0, 3, 4, 6, 5};
-                    setSpinnerAdapter(mAdapterCpu);
                 }
+                // 模式变了先按文件类型重建选项，再按新选项渲染
+                rebuildSpinnerItems();
                 renderWithMode();
             });
         }
@@ -185,13 +176,79 @@ public class TextureActivity extends AppCompatActivity
         mLog[2] = findViewById(R.id.log2);
     }
 
-    /** 切换 Spinner 适配器，保持选择不触发回调 */
-    private void setSpinnerAdapter(ArrayAdapter<CharSequence> adapter) {
-        if (mSpinner == null) return;
+    /**
+     * 按「渲染模式 + 当前文件类型」重建 Spinner 选项，让下拉内容自动跟着图片/视频走，
+     * 用户不必再从一个塞满不兼容通道的列表里挑、选完又被 renderWithMode() 改道。
+     *  - 未选文件：给出该模式下所有通道（保留原来的认知入口）。
+     *  - 图片：只给图片通道（纹理 EGL/CPU）；Auto/GPU 下不算 surface 那两条。
+     *  - 视频：只给 Video (MediaCodec) + Disconnect。
+     *  - 原始数据（非图非视频）：只给 surface 通道。
+     * None / Disconnect 始终保留：None 走自动路由，Disconnect 是一次性动作。
+     */
+    private void rebuildSpinnerItems() {
+        if (mSpinner == null || mSpinnerAdapter == null) return;
+        String path = getInputPath(null);
+        boolean isImage = path != null && isImageFile(path);
+        boolean isVideo = path != null && !isImage && isVideoFile(path);
+        boolean hasFile = path != null;
+
+        // 记住当前实际渲染项，重建后尽量回到同一项（被过滤掉则退回 None）
+        int keepItem = selectedItem();
+
+        List<CharSequence> labels = new ArrayList<>();
+        mSpinnerItems.clear();
+        addSpinnerItem(labels, 0);                       // None：自动按文件类型挑通道
+        if (!hasFile) {
+            // 未选文件：按模式给全部通道，和原来三套静态数组一致
+            if (mRenderMode != MODE_CPU) {
+                addSpinnerItem(labels, EGL_TEXTURE_FILE);
+                addSpinnerItem(labels, EGL_SURFACE_FILE);
+            }
+            if (mRenderMode != MODE_GPU) {
+                addSpinnerItem(labels, CPU_TEXTURE_FILE);
+                addSpinnerItem(labels, CPU_SURFACE_FILE);
+            }
+            addSpinnerItem(labels, VIDEO_MEDIACODEC);
+        } else if (isVideo) {
+            addSpinnerItem(labels, VIDEO_MEDIACODEC);
+        } else if (isImage) {
+            if (mRenderMode != MODE_CPU) addSpinnerItem(labels, EGL_TEXTURE_FILE);
+            if (mRenderMode != MODE_GPU) addSpinnerItem(labels, CPU_TEXTURE_FILE);
+        } else {
+            // 原始数据（yuv / rgba）：surface 通道
+            if (mRenderMode != MODE_CPU) addSpinnerItem(labels, EGL_SURFACE_FILE);
+            if (mRenderMode != MODE_GPU) addSpinnerItem(labels, CPU_SURFACE_FILE);
+        }
+        addSpinnerItem(labels, DISCONNECT_WINDOW);
+
         mSpinner.setOnItemSelectedListener(null);
-        mSpinner.setAdapter(adapter);
-        mSpinner.setSelection(0);
+        mSpinnerAdapter.clear();
+        mSpinnerAdapter.addAll(labels);
+        mSpinnerAdapter.notifyDataSetChanged();
+        int keepPos = mSpinnerItems.indexOf(keepItem);
+        mSpinner.setSelection(keepPos >= 0 ? keepPos : 0);
         mSpinner.setOnItemSelectedListener(this);
+    }
+
+    /** 追加一个渲染项：item 常量与显示文案一起加，保证两者下标始终对齐 */
+    private void addSpinnerItem(List<CharSequence> labels, int item) {
+        mSpinnerItems.add(item);
+        labels.add(spinnerLabel(item));
+    }
+
+    /** 下拉文案沿用原 types 数组，保持用户熟悉的写法 */
+    private CharSequence spinnerLabel(int item) {
+        String[] types = getResources().getStringArray(R.array.types);
+        switch (item) {
+            case 0:                 return types[0];
+            case EGL_TEXTURE_FILE:  return types[1];
+            case EGL_SURFACE_FILE:  return types[2];
+            case CPU_TEXTURE_FILE:  return types[3];
+            case CPU_SURFACE_FILE:  return types[4];
+            case VIDEO_MEDIACODEC:  return types[5];
+            case DISCONNECT_WINDOW: return types[6];
+            default:                return itemName(item);
+        }
     }
 
     @Override
@@ -301,7 +358,9 @@ public class TextureActivity extends AppCompatActivity
                         mPathView.setSelected(true); // 启用走马灯滚动
                     }
                     log("picked: " + new File(mPickedPath).getName());
-                    // 选取后立即按当前模式渲染
+                    // 文件类型定了，下拉选项跟着重建（图片只给图片通道、视频只给视频通道）；
+                    // 保持用户已选的那一项，再按新选项立即渲染
+                    rebuildSpinnerItems();
                     renderWithMode();
                 } else {
                     log("Failed to read file");
@@ -381,8 +440,8 @@ public class TextureActivity extends AppCompatActivity
     private int selectedItem() {
         if (mSpinner == null) return 0;
         int pos = mSpinner.getSelectedItemPosition();
-        if (pos < 0 || pos >= mItemMapping.length) return 0;
-        return mItemMapping[pos];
+        if (pos < 0 || pos >= mSpinnerItems.size()) return 0;
+        return mSpinnerItems.get(pos);
     }
 
     /**

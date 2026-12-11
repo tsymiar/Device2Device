@@ -1159,18 +1159,36 @@ public class KLineView extends View {
         float textAscent = fm.ascent;
         float textDescent = fm.descent;
         float textH = textDescent - textAscent;
+        // 字号和三角仍随槽宽缩放，保证放大后可读；但“位置间距”只在缩小时收紧，
+        // 放大后固定在 1x，不让标记随缩放被越推越远。
+        float gapScale = Math.min(scale, 1f);
         // 同列相邻三角留足一个文本位置：文字落在两三角之间，无需再横向挪开
         float triH = sp(4.5f * scale);
-        float step = Math.max(textH + triH + dp(3f), sp(14f * scale));
+        float step = Math.max(textH + triH + dp(3f * gapScale), sp(14f * gapScale));
+        // 同一根 K 线上多个同向标记的堆叠间距：比跨列 step 更紧凑，让它们紧贴各自价格锚点，
+        // 避免连续堆叠把标记推离行情曲线；真正的重叠仍交给 resolveMarkGroup 避让。
+        float stackStep = Math.max(textH + dp(2f * gapScale), triH + dp(1f));
         float gapX = Math.max(mSlot * 1.4f, sp(14f * scale));
-        // 三角离 K 线留固定间距，不随字高/缩放变化；文字再紧贴三角
-        float candleGap = dp(6f);
-        // 分时锚点带实心圆点（半径 dp(2*scale)）：三角尖端须越过圆点边缘再留间隙，
-        // 否则三角会压在圆点上。起始间距 = 三角高度 + 圆点半径 + 空隙。
+        float candleGap = dp(6f * gapScale);
+        // 分时锚点带实心圆点（半径随字形缩放）：三角尖端须越过圆点边缘再留间隙，
+        // 额外的空隙用 gapScale，放大后不再线性增大。
         float curveDotRadius = dp(2f * scale);
-        float curveGap = triH + curveDotRadius + dp(1.5f);
-        float candleKeepOut = dp(3f);
-        float curveKeepOut = curveDotRadius + dp(1f);
+        float curveGap = triH + curveDotRadius + dp(1.5f * gapScale);
+        // 分时九转是纯数字，既无三角也无圆点：不该沿用上面的“三角+圆点”间距，
+        // 否则数字离曲线太远；单独给一个紧凑间距，仅留出文字与曲线的空隙。
+        float curveDigitGap = Math.max(dp(2f * gapScale), textH * 0.3f);
+        float candleKeepOut = dp(3f * gapScale);
+        float curveKeepOut = curveDotRadius + dp(1f * gapScale);
+        float curveDigitKeepOut = dp(1f * gapScale);
+        // 九转 1~8 的抽稀步长：槽宽不足一个数字宽时，隔几个点画一个，避免缩放到同屏后堆成数字墙。
+        // 步长 1=全画；2=1/3/5/7/9；3=3/6/9；最多 8=只留 1/9，放大后自动恢复更多数字。
+        int nineStride = 1;
+        if (mLineMode || !hasIntradayRange()) {
+            float digitW = mMarkTextWidths[MarkEngine.MK_NINE_BUY];
+            float needDx = digitW + dp(2f);
+            nineStride = Math.max(1, Math.min(8,
+                    (int) Math.ceil(needDx / Math.max(mSlot, 0.5f))));
+        }
         float textLeftLimit = dp(3f);
         float textRightLimit = getWidth() - dp(3f);
         boolean curveMode = mLineMode || !hasIntradayRange();
@@ -1243,11 +1261,36 @@ public class KLineView extends View {
                 int i = mStart + n;
                 for (int d = 1; d <= 8 && i + d < mMarks.length; d++) {
                     int b = mMarks[i + d] & mEnabledMarks;
-                    if ((b & (1 << MarkEngine.MK_NINE_BUY)) != 0) {
-                        nineDigit[n] = 9 - d; nineDigitBull[n] = true; break;
-                    }
-                    if ((b & (1 << MarkEngine.MK_NINE_SELL)) != 0) {
-                        nineDigit[n] = 9 - d; nineDigitBull[n] = false; break;
+                    boolean buy = (b & (1 << MarkEngine.MK_NINE_BUY)) != 0;
+                    boolean sell = (b & (1 << MarkEngine.MK_NINE_SELL)) != 0;
+                    if (!buy && !sell) continue;
+                    // 密集缩放时按步长抽稀：步长 2 显示 7/5/3/1，步长 8 只显示 1，
+                    // 第 9 根本身由标记流程始终绘制。
+                    if (d % nineStride != 0) break;
+                    nineDigit[n] = 9 - d;
+                    nineDigitBull[n] = buy;
+                    break;
+                }
+            }
+        }
+        // 普通多空标记也按缩放抽稀：同类信号横向距离不足一个标签宽时，只保留较新的那个；
+        // 槽宽放大后 keepSpan 变小，显示数量自动恢复。九转「9」和 1~8 走各自的规则，不在这里抽稀。
+        boolean[][] thinOrdinary = null;
+        if (curveMode && visibleCount > 0) {
+            thinOrdinary = new boolean[MarkEngine.MK_COUNT][visibleCount];
+            float slotForThin = Math.max(mSlot, 0.5f);
+            for (int k = 2; k < MarkEngine.MK_COUNT; k++) {
+                float needDx = mMarkTextWidths[k] + dp(2f);
+                int keepSpan = Math.max(1, (int) Math.ceil(needDx / slotForThin));
+                int lastKept = Integer.MAX_VALUE;
+                // 从新到旧扫描，保证距离过近时留下较新的信号。
+                for (int n = visibleCount - 1; n >= 0; n--) {
+                    int i = mStart + n;
+                    if ((mMarks[i] & (1 << k)) == 0) continue;
+                    if (lastKept != Integer.MAX_VALUE && i + keepSpan > lastKept) {
+                        thinOrdinary[k][n] = true;
+                    } else {
+                        lastKept = i;
                     }
                 }
             }
@@ -1259,14 +1302,21 @@ public class KLineView extends View {
             Quote q = mData.get(i);
             float cx = xOf(i);
             int bullSlot = 0, bearSlot = 0;
-            for (int k = 0; k < MarkEngine.MK_COUNT; k++) {
-                if ((bits & (1 << k)) == 0) continue;
+            // 普通多空标记先占位，九转「9」和 1~8 后放：按用户选择，普通标记优先保留。
+            for (int pass = 0; pass < 2; pass++) {
+                int kStart = pass == 0 ? 2 : 0;
+                int kEnd = pass == 0 ? MarkEngine.MK_COUNT : 2;
+                for (int k = kStart; k < kEnd; k++) {
+                    if ((bits & (1 << k)) == 0) continue;
+                    if (thinOrdinary != null && thinOrdinary[k][n]) continue;
                 boolean bull = MarkEngine.MK_BULL[k];
                 boolean nineMark = k == MarkEngine.MK_NINE_BUY || k == MarkEngine.MK_NINE_SELL;
                 float anchorY = yOf(curveMode ? q.close : (bull ? q.low : q.high), range);
-                // 分时九转纯数字走常规间距；K线九转保留原样：「9」紧贴自身圆点外侧，
-                // 避让时排除自身圆点冲突（传空列表），避免被误推远。
-                float gap = curveMode ? curveGap : candleGap;
+                // 分时九转是纯数字：用更近的间距、纯文字碰撞盒；K线九转保留原样：
+                // 「9」紧贴自身圆点外侧，避让时排除自身圆点冲突（传空列表），避免被误推远。
+                boolean curveDigit = curveMode && nineMark;
+                float gap = curveDigit ? curveDigitGap
+                        : (curveMode ? curveGap : candleGap);
                 if (!curveMode && nineMark) {
                     gap = Math.max(dp(1f), nineDotOffset + nineDotRadius - pairGap);
                 }
@@ -1276,9 +1326,10 @@ public class KLineView extends View {
                     if (avoidNine) gap = Math.max(gap, nineDotGap);
                 }
                 float desired = bull
-                        ? anchorY + gap + bullSlot * step
-                        : anchorY - gap - bearSlot * step;
-                float keepOut = curveMode ? curveKeepOut : candleKeepOut;
+                        ? anchorY + gap + bullSlot * stackStep
+                        : anchorY - gap - bearSlot * stackStep;
+                float keepOut = curveDigit ? curveDigitKeepOut
+                        : (curveMode ? curveKeepOut : candleKeepOut);
                 float markMinY = bull ? Math.min(anchorY + keepOut, maxY) : minY;
                 float markMaxY = bull ? maxY : Math.max(anchorY - keepOut, minY);
                 if (avoidNine) {
@@ -1286,13 +1337,16 @@ public class KLineView extends View {
                     else markMaxY = Math.max(Math.min(markMaxY, anchorY - nineDotGap), minY);
                 }
                 float triHalf = sp(3f * scale);
+                // 分时九转不画三角，碰撞盒也按纯文字算；其余标记仍是文字+三角整体。
+                float groupTriH = curveDigit ? 0f : triH;
+                float groupTriHalf = curveDigit ? 0f : triHalf;
                 float textWidth = mMarkTextWidths[k];
                 float maxTextX = Math.max(textLeftLimit, textRightLimit - textWidth);
                 float textX = clamp(cx - textWidth / 2f, textLeftLimit, maxTextX);
                 // 文字与三角作为一个紧凑组合共同上下避让；无完全空位时仍绘制在图层上方。
                 float[] group = resolveMarkGroup(desired, cx, bull, allPlaced,
                         step, markMinY, markMaxY,
-                        triH, triHalf, (!curveMode && nineMark) ? noDots : nineDots,
+                        groupTriH, groupTriHalf, (!curveMode && nineMark) ? noDots : nineDots,
                         textX, textWidth,
                         textAscent, textDescent, textH,
                         candleBodyTop, candleBodyBottom);
@@ -1306,32 +1360,34 @@ public class KLineView extends View {
                 }
                 drawMarkGlyph(canvas, markX, cx, textX, anchorY, y, textBaseline,
                         bull, k, color, curveMode, scale, null);
+                // 末两位保存实际三角尺寸，供后续标记避让时还原其碰撞盒。
                 float[] placedMark = new float[]{markX, y, bull ? 1f : 0f,
-                        textX, textX + textWidth, textBaseline};
-                allPlaced.add(placedMark);
-                pruneMarks(allPlaced, cx - gapX);
-                if (bull) bullSlot++; else bearSlot++;
+                        textX, textX + textWidth, textBaseline, groupTriH, groupTriHalf};
+                    allPlaced.add(placedMark);
+                    pruneMarks(allPlaced, cx - gapX);
+                    if (bull) bullSlot++; else bearSlot++;
+                }
             }
             // 九转 1~8 纯数字（仅分时）：与标记走同一套上下/移列避让，但不画三角、不画锚点圆点。
             if (curveMode && nineDigit[n] > 0) {
                 boolean bull = nineDigitBull[n];
                 int kind = bull ? MarkEngine.MK_NINE_BUY : MarkEngine.MK_NINE_SELL;
-                float anchorY = yOf(curveMode ? q.close : (bull ? q.low : q.high), range);
-                float gap = curveMode ? curveGap : candleGap;
+                float anchorY = yOf(q.close, range);
+                // 纯数字没有三角/圆点，走紧凑间距与纯文字碰撞盒。
+                float gap = curveDigitGap;
                 float desired = bull
-                        ? anchorY + gap + bullSlot * step
-                        : anchorY - gap - bearSlot * step;
-                float keepOut = curveMode ? curveKeepOut : candleKeepOut;
+                        ? anchorY + gap + bullSlot * stackStep
+                        : anchorY - gap - bearSlot * stackStep;
+                float keepOut = curveDigitKeepOut;
                 float markMinY = bull ? Math.min(anchorY + keepOut, maxY) : minY;
                 float markMaxY = bull ? maxY : Math.max(anchorY - keepOut, minY);
-                float triHalf = sp(3f * scale);
                 // 等宽字体下所有单个数字等宽，直接用「9」的实测宽度
                 float textWidth = mMarkTextWidths[kind];
                 float maxTextX = Math.max(textLeftLimit, textRightLimit - textWidth);
                 float textX = clamp(cx - textWidth / 2f, textLeftLimit, maxTextX);
                 float[] group = resolveMarkGroup(desired, cx, bull, allPlaced,
                         step, markMinY, markMaxY,
-                        triH, triHalf, nineDots, textX, textWidth,
+                        0f, 0f, nineDots, textX, textWidth,
                         textAscent, textDescent, textH,
                         candleBodyTop, candleBodyBottom);
                 float markX = group[0];
@@ -1342,7 +1398,7 @@ public class KLineView extends View {
                         bull, kind, markColor(kind), curveMode, scale,
                         String.valueOf(nineDigit[n]));
                 allPlaced.add(new float[]{markX, y, bull ? 1f : 0f,
-                        textX, textX + textWidth, textBaseline});
+                        textX, textX + textWidth, textBaseline, 0f, 0f});
                 pruneMarks(allPlaced, cx - gapX);
                 if (bull) bullSlot++; else bearSlot++;
             }
@@ -1370,7 +1426,9 @@ public class KLineView extends View {
         if (best[4] == 0f) return new float[]{best[0], best[1], best[2], best[3]};
 
         // 同列上下候选已搜索完仍有标记冲突，再向相邻列逐列扩展；文字和三角一起移动。
-        float xStep = Math.max(dp(2f), mSlot);
+        // 移列步长随缩放封顶到标签宽度附近，避免放大后一挪就是很远的一段空白。
+        float xStep = Math.min(Math.max(dp(2f), mSlot),
+                Math.max(dp(6f), textWidth + dp(6f)));
         int maxColumns = Math.min(64,
                 Math.max(2, (int) Math.ceil((maxMarkX - minMarkX) / xStep)));
         for (int n = 1; n <= maxColumns; n++) {
@@ -1421,21 +1479,8 @@ public class KLineView extends View {
         float lastIn = normal;
         for (int n = 1; n <= maxSteps; n++) {
             float delta = n * halfRow;
-            float outward = clampMarkY(normal + (bull ? delta : -delta), minY, maxY);
-            if (Math.abs(outward - lastOut) > 0.01f) {
-                lastOut = outward;
-                float outBaseline = groupTextBaseline(outward, bull, pairGap, textAscent, textDescent);
-                float score = markGroupScore(outward, outBaseline, markX, bull, allPlaced,
-                        triH, triHalf, nineDots, textLeft, textWidth,
-                        textAscent, textDescent, textH, candleBodyTop, candleBodyBottom);
-                if (score < bestScore) {
-                    bestScore = score;
-                    bestY = outward;
-                    bestBaseline = outBaseline;
-                }
-                if (score == 0f) return new float[]{markX, outward, outBaseline, textLeft, 0f};
-            }
-
+            // 先朝价格锚点方向（内侧）找位：标记尽量贴合曲线，只有内侧才有空位时才留在近处；
+            // 往外推作为次选，避免一冲突就把标记推离行情很远。
             float inward = clampMarkY(normal + (bull ? -delta : delta), minY, maxY);
             if (Math.abs(inward - lastIn) > 0.01f) {
                 lastIn = inward;
@@ -1449,6 +1494,21 @@ public class KLineView extends View {
                     bestBaseline = inBaseline;
                 }
                 if (score == 0f) return new float[]{markX, inward, inBaseline, textLeft, 0f};
+            }
+
+            float outward = clampMarkY(normal + (bull ? delta : -delta), minY, maxY);
+            if (Math.abs(outward - lastOut) > 0.01f) {
+                lastOut = outward;
+                float outBaseline = groupTextBaseline(outward, bull, pairGap, textAscent, textDescent);
+                float score = markGroupScore(outward, outBaseline, markX, bull, allPlaced,
+                        triH, triHalf, nineDots, textLeft, textWidth,
+                        textAscent, textDescent, textH, candleBodyTop, candleBodyBottom);
+                if (score < bestScore) {
+                    bestScore = score;
+                    bestY = outward;
+                    bestBaseline = outBaseline;
+                }
+                if (score == 0f) return new float[]{markX, outward, outBaseline, textLeft, 0f};
             }
             if (lastOut <= minY + 0.01f && lastIn >= maxY - 0.01f) break;
         }
@@ -1476,9 +1536,13 @@ public class KLineView extends View {
                 candleBodyTop, candleBodyBottom)) score += 2f;
         for (float[] p : allPlaced) {
             boolean previousBull = p.length > 2 && p[2] > 0.5f;
+            // 已放置标记保留自己的三角尺寸：纯数字没有三角，不能让后续标记按零尺寸避让它。
+            float prevTriH = p.length > 6 ? p[6] : triH;
+            float prevTriHalf = p.length > 7 ? p[7] : triHalf;
             if (groupBoxesOverlap(cx, triY, bull, textLeft, textRight, textTop, textBottom,
                     p[0], p[1], previousBull, p[3], p[4],
-                    p[5] + textAscent, p[5] + textDescent, triH, triHalf, dp(1f))) {
+                    p[5] + textAscent, p[5] + textDescent,
+                    triH, triHalf, prevTriH, prevTriHalf, dp(1f))) {
                 score += 100f;
             }
         }
@@ -1490,21 +1554,22 @@ public class KLineView extends View {
                                       float otherCx, float otherTriY, boolean otherBull,
                                       float otherTextLeft, float otherTextRight,
                                       float otherTextTop, float otherTextBottom,
-                                      float triH, float triHalf, float gap) {
+                                      float triH, float triHalf,
+                                      float otherTriH, float otherTriHalf, float gap) {
         float triTop = bull ? triY - triH : triY;
         float triBottom = bull ? triY : triY + triH;
-        float otherTriTop = otherBull ? otherTriY - triH : otherTriY;
-        float otherTriBottom = otherBull ? otherTriY : otherTriY + triH;
-        boolean triangleTriangle = cx - triHalf - gap < otherCx + triHalf
-                && cx + triHalf + gap > otherCx - triHalf
+        float otherTriTop = otherBull ? otherTriY - otherTriH : otherTriY;
+        float otherTriBottom = otherBull ? otherTriY : otherTriY + otherTriH;
+        boolean triangleTriangle = cx - triHalf - gap < otherCx + otherTriHalf
+                && cx + triHalf + gap > otherCx - otherTriHalf
                 && triTop - gap < otherTriBottom && triBottom + gap > otherTriTop;
         boolean labelLabel = textLeft - gap < otherTextRight && textRight + gap > otherTextLeft
                 && textTop - gap < otherTextBottom && textBottom + gap > otherTextTop;
         boolean triangleLabel = cx - triHalf - gap < otherTextRight
                 && cx + triHalf + gap > otherTextLeft
                 && triTop - gap < otherTextBottom && triBottom + gap > otherTextTop;
-        boolean labelTriangle = textLeft < otherCx + triHalf + gap
-                && textRight > otherCx - triHalf - gap
+        boolean labelTriangle = textLeft < otherCx + otherTriHalf + gap
+                && textRight > otherCx - otherTriHalf - gap
                 && textTop - gap < otherTriBottom && textBottom + gap > otherTriTop;
         return triangleTriangle || labelLabel || triangleLabel || labelTriangle;
     }
@@ -1971,8 +2036,16 @@ public class KLineView extends View {
         }
     }
 
+    /** 选中的蜡烛是否仍在当前视窗内；滚出屏幕后十字光标与浮窗一并隐藏。 */
+    private boolean isSelectedVisible() {
+        if (mSelected < 0 || mSelected >= mData.size()) return false;
+        if (mSelected < mStart || mSelected >= mStart + mVisible) return false;
+        float x = xOf(mSelected);
+        return x >= mMainRect.left - mSlot && x <= mMainRect.right + mSlot;
+    }
+
     private void drawSelection(Canvas canvas, float[] range) {
-        if (mSelected < 0 || mSelected >= mData.size()) return;
+        if (!isSelectedVisible()) return;
         Quote q = mData.get(mSelected);
         float x = xOf(mSelected);
         float y = yOf(q.close, range);
@@ -2011,7 +2084,7 @@ public class KLineView extends View {
 
     /** 详情浮窗：行情 + 指标读数，自动避让光标 */
     private void drawTooltip(Canvas canvas, float[] range) {
-        if (mSelected < 0 || mSelected >= mData.size()) return;
+        if (!isSelectedVisible()) return;
         Quote q = mData.get(mSelected);
         float base = mSelected > 0 ? mData.get(mSelected - 1).close : q.open;
         List<String> rows = new ArrayList<>();

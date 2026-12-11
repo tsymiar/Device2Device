@@ -691,6 +691,9 @@ public class MarketChartWidgetProvider extends AppWidgetProvider {
         intent.putExtra(MarketWidgetProvider.EXTRA_SYMBOL, item.symbol);
         // 这个部件没有 ListView，不需要 fillInIntent 的可变模板，保持不可变
         intent.putExtra(MarketWidgetProvider.EXTRA_NAME, item.name);
+        // 曲线部件显示的周期由实例配置决定，点进去让行情页停在同一周期
+        intent.putExtra(MarketWidgetProvider.EXTRA_INTERVAL,
+                readInterval(context, widgetId, item.source));
         return PendingIntent.getActivity(context, widgetId, intent, flags());
     }
 

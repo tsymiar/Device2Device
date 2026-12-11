@@ -32,7 +32,6 @@ import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.RadioButton;
-import android.widget.RadioGroup;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -91,7 +90,7 @@ public class MarketActivity extends AppCompatActivity {
     private static final long REFRESH_IDLE_MS = 120000L;
     /** 刷新间隔档位：auto 跟随时段，其余为固定间隔 */
     private static final String[] REFRESH_CODES = {"auto", "15s", "1m", "2m"};
-    private static final String[] REFRESH_LABELS = {"跟随时段", "15秒", "1分钟", "2分钟"};
+    private static final String[] REFRESH_LABELS = {"交易时段", "15秒", "1分钟", "2分钟"};
     private static final long[] REFRESH_MILLIS = {0L, 15000L, 60000L, 120000L};
     /** 一轮取数超过这个时长还没回来，就当这次回调丢了：解锁下一次加载，免得永远停在"加载中…" */
     private static final long LOAD_STALE_MS = 60000L;
@@ -215,6 +214,8 @@ public class MarketActivity extends AppCompatActivity {
         // 从小部件某一行跳进来时带着标的，下面 restorePrefs 会把它读成当前标的
         applyPalette();      // 配色先按当前深浅模式定下来，再搭界面
         boolean fromWidget = MarketWidgetProvider.applyLaunchSymbol(this, getIntent());
+        // 没带标的（点小部件空白/标题）时也要把周期对齐到小部件
+        MarketWidgetProvider.applyLaunchInterval(this, getIntent());
         restorePrefs();      // 先恢复上次选择，再按它初始化下拉
             // 名称也一并带过来了：它是这块色块/这一行列表上已经显示过的名字，直接落进标题
         if (fromWidget) {
@@ -380,6 +381,7 @@ public class MarketActivity extends AppCompatActivity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        MarketWidgetProvider.applyLaunchInterval(this, intent);
         if (MarketWidgetProvider.applyLaunchSymbol(this, intent)) {
             restorePrefs();
             applyLaunchSymbolToUi(intent.getStringExtra(MarketWidgetProvider.EXTRA_NAME));
@@ -562,7 +564,8 @@ public class MarketActivity extends AppCompatActivity {
         LinearLayout.LayoutParams sourceLp = new LinearLayout.LayoutParams(0, ctrlH, 1f);
         LinearLayout.LayoutParams intervalLp = new LinearLayout.LayoutParams(0, ctrlH, 0.6f);
         intervalLp.setMargins(dp(6), 0, 0, 0);
-        LinearLayout.LayoutParams autoLp = new LinearLayout.LayoutParams(0, ctrlH, 0.9f);
+        LinearLayout.LayoutParams autoLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ctrlH);
         autoLp.setMargins(dp(6), 0, 0, 0);
         row.addView(mSourceSpinner, sourceLp);
         row.addView(mIntervalSpinner, intervalLp);
@@ -829,21 +832,40 @@ public class MarketActivity extends AppCompatActivity {
         content.addView(refreshTitle, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        RadioGroup refreshGroup = new RadioGroup(this);
-        refreshGroup.setOrientation(LinearLayout.HORIZONTAL);
-        int refreshChecked = Math.max(0, Arrays.asList(REFRESH_CODES).indexOf(mRefresh));
-        for (int i = 0; i < REFRESH_CODES.length; i++) {
-            RadioButton rb = new RadioButton(this);
-            rb.setText(REFRESH_LABELS[i]);
-            rb.setTextSize(12);
-            rb.setTextColor(C_TEXT);
-            rb.setPadding(dp(1), 0, dp(1), 0);
-            rb.setId(i + 1);
-            rb.setChecked(i == refreshChecked);
-            refreshGroup.addView(rb, new LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        // 跟随时段（刷新间隔）单选：两列排布，每项约半宽，避免「跟随时段」等文字换行。
+        // RadioButton 嵌在 LinearLayout 里时 RadioGroup 不互斥，故手动维护互斥与选中下标。
+        final RadioButton[] refreshButtons = new RadioButton[REFRESH_CODES.length];
+        final int[] refreshChecked = {Math.max(0, Arrays.asList(REFRESH_CODES).indexOf(mRefresh))};
+        LinearLayout refreshContainer = new LinearLayout(this);
+        refreshContainer.setOrientation(LinearLayout.VERTICAL);
+        for (int row = 0; row < REFRESH_CODES.length; row += 2) {
+            LinearLayout line = new LinearLayout(this);
+            line.setOrientation(LinearLayout.HORIZONTAL);
+            for (int col = 0; col < 2 && row + col < REFRESH_CODES.length; col++) {
+                int idx = row + col;
+                RadioButton rb = new RadioButton(this);
+                rb.setText(REFRESH_LABELS[idx]);
+                rb.setTextSize(13);
+                rb.setTextColor(C_TEXT);
+                rb.setMinimumWidth(dp(90));
+                rb.setPadding(dp(2), dp(1), dp(2), dp(1));
+                rb.setChecked(idx == refreshChecked[0]);   // 设初值在挂监听之前，避免误触发互斥
+                final int myIdx = idx;
+                rb.setOnCheckedChangeListener((buttonView, isChecked) -> {
+                    if (!isChecked) return;
+                    refreshChecked[0] = myIdx;
+                    for (int j = 0; j < refreshButtons.length; j++) {
+                        if (j != myIdx && refreshButtons[j] != null) refreshButtons[j].setChecked(false);
+                    }
+                });
+                refreshButtons[idx] = rb;
+                line.addView(rb, new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            }
+            refreshContainer.addView(line, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         }
-        content.addView(refreshGroup, new LinearLayout.LayoutParams(
+        content.addView(refreshContainer, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         // 每次加载根数说明
@@ -904,9 +926,7 @@ public class MarketActivity extends AppCompatActivity {
         actions.addView(dialogButton(getString(R.string.action_cancel), false,
                 v -> ref[0].dismiss()), btnLp);
         actions.addView(dialogButton(getString(android.R.string.ok), true, v -> {
-            int refreshId = refreshGroup.getCheckedRadioButtonId();
-            String newRefresh = refreshId > 0 && refreshId <= REFRESH_CODES.length
-                    ? REFRESH_CODES[refreshId - 1] : mRefresh;
+            String newRefresh = REFRESH_CODES[refreshChecked[0]];
             boolean refreshChanged = !newRefresh.equals(mRefresh);
             mRefresh = newRefresh;
             int newLimit = BAR_LIMITS[barsChecked[0]];

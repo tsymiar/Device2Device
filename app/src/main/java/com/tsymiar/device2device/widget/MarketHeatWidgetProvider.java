@@ -1425,6 +1425,7 @@ public class MarketHeatWidgetProvider extends AppWidgetProvider {
         intent.putExtra(MarketWidgetProvider.EXTRA_SOURCE, QuoteSource.AUTO);
         intent.putExtra(MarketWidgetProvider.EXTRA_SYMBOL, row.code.isEmpty() ? row.secid : row.code);
         intent.putExtra(MarketWidgetProvider.EXTRA_NAME, row.name);
+        intent.putExtra(MarketWidgetProvider.EXTRA_INTERVAL, "1d");   // 榜单是日线快照
         return intent;
     }
 
@@ -1575,6 +1576,7 @@ public class MarketHeatWidgetProvider extends AppWidgetProvider {
         intent.putExtra(MarketWidgetProvider.EXTRA_SYMBOL,
                 row.code.isEmpty() ? row.secid : row.code);
         intent.putExtra(MarketWidgetProvider.EXTRA_NAME, row.name);
+        intent.putExtra(MarketWidgetProvider.EXTRA_INTERVAL, "1d");   // 榜单是日线快照
         return PendingIntent.getActivity(context, requestCode, intent, flags());
     }
 
@@ -1591,6 +1593,7 @@ public class MarketHeatWidgetProvider extends AppWidgetProvider {
     private static PendingIntent heatIntent(Context context, int widgetId) {
         Intent intent = new Intent(context, MarketActivity.class);
         intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        intent.putExtra(MarketWidgetProvider.EXTRA_INTERVAL, "1d");   // 榜单是日线快照
         return PendingIntent.getActivity(context, TILE_CODE_STRIDE + widgetId, intent,
                 fillInFlags());
     }
@@ -1792,6 +1795,7 @@ public class MarketHeatWidgetProvider extends AppWidgetProvider {
     private static PendingIntent openMarket(Context context, int widgetId) {
         Intent intent = new Intent(context, MarketActivity.class);
         intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        intent.putExtra(MarketWidgetProvider.EXTRA_INTERVAL, "1d");   // 榜单是日线快照
         return PendingIntent.getActivity(context, widgetId, intent, flags());
     }
 

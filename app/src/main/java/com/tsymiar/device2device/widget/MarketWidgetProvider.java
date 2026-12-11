@@ -70,6 +70,8 @@ public class MarketWidgetProvider extends AppWidgetProvider {
     private static final String PREF_APP = "market_prefs";
     private static final String K_APP_SOURCE = "source";
     private static final String K_APP_SYMBOL = "symbol";
+    /** 小部件点击时带过来的周期，键名与行情页 K_INTERVAL 一致，restorePrefs 直接读 */
+    private static final String K_APP_INTERVAL = "interval";
 
     /** 一个部件最多放几个标的：再多也塞不进桌面格子，取数也要翻倍 */
     public static final int MAX_ITEMS = 8;
@@ -82,6 +84,8 @@ public class MarketWidgetProvider extends AppWidgetProvider {
     public static final String EXTRA_SOURCE = "market_widget_source";
     public static final String EXTRA_SYMBOL = "market_widget_symbol";
     public static final String EXTRA_NAME = "market_widget_name";
+    /** 小部件自己的周期：点进去后行情页应停在同一周期，而不是上次页面里的周期 */
+    public static final String EXTRA_INTERVAL = "market_widget_interval";
 
     /** goAsync 的兜底超时：网络异常时不至于一直挂着广播 */
     private static final long TIMEOUT_MS = 30000L;
@@ -472,11 +476,31 @@ public class MarketWidgetProvider extends AppWidgetProvider {
         String symbol = intent.getStringExtra(EXTRA_SYMBOL);
         if (TextUtils.isEmpty(symbol)) return false;
         String source = intent.getStringExtra(EXTRA_SOURCE);
+        if (TextUtils.isEmpty(source)) source = QuoteSource.AUTO;
         context.getSharedPreferences(PREF_APP, Context.MODE_PRIVATE).edit()
-                .putString(K_APP_SOURCE, TextUtils.isEmpty(source) ? QuoteSource.AUTO : source)
+                .putString(K_APP_SOURCE, source)
                 .putString(K_APP_SYMBOL, symbol)
                 .apply();
+        applyLaunchInterval(context, intent);
         return true;
+    }
+
+    /**
+     * 小部件带来的周期单独落地：点空白/标题这些不带标的的入口时也要把周期对齐。
+     * 键名与行情页自己的 K_INTERVAL 一致，restorePrefs 直接读得到。
+     */
+    public static void applyLaunchInterval(Context context, Intent intent) {
+        if (context == null || intent == null) return;
+        String interval = intent.getStringExtra(EXTRA_INTERVAL);
+        if (TextUtils.isEmpty(interval)) return;
+        SharedPreferences prefs = context.getSharedPreferences(PREF_APP, Context.MODE_PRIVATE);
+        String source = intent.getStringExtra(EXTRA_SOURCE);
+        if (TextUtils.isEmpty(source)) source = prefs.getString(K_APP_SOURCE, QuoteSource.AUTO);
+        String norm = QuoteSource.normalizeInterval(interval);
+        if (!Arrays.asList(QuoteSource.intervals(source)).contains(norm)) norm = "1d";
+        prefs.edit().putString(K_APP_INTERVAL, norm).apply();
+        // 用掉即摘掉：任务从后台/最近任务再次打开时，不该被旧 intent 再把周期改回去。
+        intent.removeExtra(EXTRA_INTERVAL);
     }
 
     /** 行情页取数成功后调用：让小部件跟着刷新 */
@@ -654,6 +678,7 @@ public class MarketWidgetProvider extends AppWidgetProvider {
         fill.putExtra(EXTRA_SOURCE, data.item.source);
         fill.putExtra(EXTRA_SYMBOL, data.item.symbol);
         fill.putExtra(EXTRA_NAME, data.item.name);
+        fill.putExtra(EXTRA_INTERVAL, INTERVAL);   // 列表部件取的就是日线，点进去也停在日线
         rowView.setOnClickFillInIntent(R.id.widget_row_root, fill);
         return rowView;
     }
@@ -714,6 +739,7 @@ public class MarketWidgetProvider extends AppWidgetProvider {
         // 列表行的标的靠 fillInIntent 补进来：Android 12+ 只有可变的模板才会收下这些 extra，
         // 模板若建成不可变，点哪一行都只会打开上次那个标的
         intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        intent.putExtra(EXTRA_INTERVAL, INTERVAL);   // 点空白/标题也要把小部件的周期带过去
         return PendingIntent.getActivity(context, widgetId, intent, templateFlags());
     }
 

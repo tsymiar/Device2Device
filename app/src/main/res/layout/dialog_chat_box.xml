@@ -34,23 +34,22 @@
             android:popupBackground="@color/ui_card"
             android:popupElevation="4dp" />
 
-        <!-- 描边和文字都显式取主色：OutlinedButton 的描边默认跟 colorAccent、文字跟 colorPrimary，
-             这个是粉的、那个是青的，一小块按钮上两个色相会撞。
-             描边类（描边按钮、勾选框）统一走 ui_accent_outline —— 比 ui_accent 暗一档，
-             深底上不至于发亮；实心的发送键才用满亮度的 ui_accent -->
+        <!-- key 开关用淡青底 + 深青字的胶囊（非描边），和描边的附件键、实心的发送键拉开层次；
+             展开态由代码叠加 ui_accent 强调色，收起/展开一眼可辨。色值见 chat_key_* -->
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btn_key_mask"
-            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+            style="@style/Widget.MaterialComponents.Button"
             android:layout_width="wrap_content"
             android:layout_height="36dp"
             android:layout_marginStart="6dp"
             android:minWidth="0dp"
             android:text="@string/chat_api_key_show"
-            android:textColor="@color/ui_accent_outline"
+            android:textColor="@color/chat_key_text"
             android:textSize="11sp"
+            app:backgroundTint="@color/chat_key_bg"
             app:cornerRadius="18dp"
             app:rippleColor="@color/ui_ripple"
-            app:strokeColor="@color/ui_accent_outline"
+            app:strokeColor="@color/chat_key_stroke"
             app:strokeWidth="1dp" />
     </LinearLayout>
 

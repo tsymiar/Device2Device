@@ -11,6 +11,7 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.util.Log;
+import android.widget.Toast;
 
 import androidx.annotation.Nullable;
 
@@ -204,6 +205,11 @@ public class ShareSendService extends Service {
         handler.removeCallbacks(progressTick);
         handler.removeCallbacksAndMessages(null);
         updateNotification(text, success ? 100 : -1, false, true);
+        // 分享发起后界面通常已关闭或退到后台，通知栏提示容易忽略，补一个 toast。
+        // finishWith 在发送线程调用，toast 必须切回主线程；用应用上下文避免持有已结束的界面。
+        final String toastText = text;
+        final int toastDuration = success ? Toast.LENGTH_SHORT : Toast.LENGTH_LONG;
+        handler.post(() -> Toast.makeText(getApplicationContext(), toastText, toastDuration).show());
         new Thread(NetworkWrapper::disconnectFileMsg, "share-disconnect").start();
         // 结果留几秒再收起
         handler.postDelayed(this::stopSelf, success ? 4000 : 8000);
