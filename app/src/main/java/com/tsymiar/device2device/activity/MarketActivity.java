@@ -31,6 +31,8 @@ import android.widget.ArrayAdapter;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -82,7 +84,9 @@ import java.util.Map;
  */
 public class MarketActivity extends AppCompatActivity {
 
-    private static final int LIMIT = 320;
+    /** 每次加载的 K线根数：默认 320，可在「设置」里改；分时取当日全部点，不受此限 */
+    private static final int[] BAR_LIMITS = {100, 200, 320, 500, 800, 1000};
+    private static final int DEFAULT_BARS = 320;
     private static final long REFRESH_MS = 15000L;
     private static final long REFRESH_IDLE_MS = 120000L;
     /** 刷新间隔档位：auto 跟随时段，其余为固定间隔 */
@@ -104,6 +108,8 @@ public class MarketActivity extends AppCompatActivity {
     /** 新格式标志位：区分旧版只有 16 位标记开关的配置 */
     private static final int MARKS_TAG = 1 << 31;
     private static final String K_REFRESH = "refresh_interval";
+    /** 每次加载的 K线根数 */
+    private static final String K_BARS = "bar_limit";
     /**
      * 代码 → 名称的小本本（多行 CATALOG 形式）。
      * 名称只在少数路径拿得到（搜索结果、热力图点击），其余靠网络反查，
@@ -135,7 +141,6 @@ public class MarketActivity extends AppCompatActivity {
 
     private AppCompatSpinner mSourceSpinner;
     private AppCompatSpinner mIntervalSpinner;
-    private AppCompatSpinner mRefreshSpinner;
     private EditText mSymbolEdit;
     private KLineView mChart;
     private TextView mStatus;
@@ -145,9 +150,7 @@ public class MarketActivity extends AppCompatActivity {
     /** 启用的多空标记位掩码：每一位对应一种标记，支持单选/多选 */
     private int mEnabledMarks = KLineView.defaultMarks();
     private String mRefresh = "auto";
-    /** 拦住 Spinner.setAdapter 补发的选中事件（同周期下拉） */
-    private boolean mRefreshRebuilding = false;
-    private int mExpectedRefreshIndex = 0;
+    private TextView mAutoRefreshBtn;      // 第一行第三格：自动更新开关
     /** 标的选择区（横屏默认折叠成一行开关，竖屏始终展开） */
     private LinearLayout mSelectRow;
     private LinearLayout mSymbolRow;
@@ -167,6 +170,8 @@ public class MarketActivity extends AppCompatActivity {
     /** 当前数据源的周期列表：下拉显示中文名，选中时按下标回取原始周期（如 季K -> 1Q） */
     private String[] mIntervals = QuoteSource.intervals(QuoteSource.AUTO);
     private boolean mAutoRefresh = false;
+    /** 每次加载的 K线根数 */
+    private int mBarLimit = DEFAULT_BARS;
     private boolean mLoading = false;
     /** 存储权限弹窗回来后是否继续保存图片 */
     private boolean mPendingSaveChart = false;
@@ -437,6 +442,8 @@ public class MarketActivity extends AppCompatActivity {
             mEnabledMarks = KLineView.defaultMarks();
         }
         mRefresh = prefs.getString(K_REFRESH, "auto");
+        mBarLimit = prefs.getInt(K_BARS, DEFAULT_BARS);
+        if (barLimitIndex(mBarLimit) < 0) mBarLimit = DEFAULT_BARS;
         // 名字本本里有这只票就先把名字顶上，不必等网络反查
         if (!Arrays.asList(REFRESH_CODES).contains(mRefresh)) mRefresh = "auto";
         mNameCode = digitsOf(mSymbol);
@@ -453,6 +460,7 @@ public class MarketActivity extends AppCompatActivity {
                 .putBoolean(K_AUTO, mAutoRefresh)
                 .putInt(K_MARKS, mEnabledMarks | MARKS_TAG)
                 .putString(K_REFRESH, mRefresh)
+                .putInt(K_BARS, mBarLimit)
                 .apply();
     }
 
@@ -548,41 +556,17 @@ public class MarketActivity extends AppCompatActivity {
             }
         });
 
-        mRefreshSpinner = spinner(REFRESH_CODES.length);
-        mRefreshSpinner.setAdapter(adapter(REFRESH_LABELS));
-        int refreshIndex = Math.max(0, Arrays.asList(REFRESH_CODES).indexOf(mRefresh));
-        mExpectedRefreshIndex = refreshIndex;
-        mRefreshRebuilding = true;
-        mRefreshSpinner.setSelection(refreshIndex, false);
-        mRefreshSpinner.postDelayed(() -> mRefreshRebuilding = false, 200);
-        mRefreshSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override
-            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
-                if (mRefreshRebuilding) {
-                    if (position == mExpectedRefreshIndex) mRefreshRebuilding = false;
-                    return;
-                }
-                if (position < 0 || position >= REFRESH_CODES.length) return;
-                String code = REFRESH_CODES[position];
-                if (code.equals(mRefresh)) return;
-                mRefresh = code;
-                savePrefs();
-                if (mAutoRefresh) startAutoRefresh();
-            }
-
-            @Override
-            public void onNothingSelected(AdapterView<?> parent) {
-            }
-        });
+        // 第一行第三格放自动更新开关（跟随时段已移入设置弹窗）
+        mAutoRefreshBtn = autoRefreshButton();
 
         LinearLayout.LayoutParams sourceLp = new LinearLayout.LayoutParams(0, ctrlH, 1f);
         LinearLayout.LayoutParams intervalLp = new LinearLayout.LayoutParams(0, ctrlH, 0.6f);
         intervalLp.setMargins(dp(6), 0, 0, 0);
-        LinearLayout.LayoutParams refreshLp = new LinearLayout.LayoutParams(0, ctrlH, 0.7f);
-        refreshLp.setMargins(dp(6), 0, 0, 0);
+        LinearLayout.LayoutParams autoLp = new LinearLayout.LayoutParams(0, ctrlH, 0.9f);
+        autoLp.setMargins(dp(6), 0, 0, 0);
         row.addView(mSourceSpinner, sourceLp);
         row.addView(mIntervalSpinner, intervalLp);
-        row.addView(mRefreshSpinner, refreshLp);
+        row.addView(mAutoRefreshBtn, autoLp);
         return row;
     }
 
@@ -630,8 +614,8 @@ public class MarketActivity extends AppCompatActivity {
         mNineBtn.setOnClickListener(v -> showMarksDialog());
         row.addView(mNineBtn, btnLp);
         updateMarksBtn();
-        // 自动刷新放最右：它是这一行里最「全局」的一个开关，跟查询、九转这些当次操作分开
-        row.addView(refreshButton(), btnLp);
+        // 设置放最右：跟随时段与每次加载根数都收进弹窗
+        row.addView(settingsButton(), btnLp);
         return row;
     }
 
@@ -780,30 +764,174 @@ public class MarketActivity extends AppCompatActivity {
         return button;
     }
 
-    /** 次要按钮：关=描边灰，开=橙色实心 */
-    private TextView refreshButton() {
+    /** 第一行第三格：自动更新开关（关=描边灰，开=橙色实心） */
+    private TextView autoRefreshButton() {
         TextView button = new TextView(this);
-        button.setText(R.string.market_auto_update_off);
         button.setGravity(Gravity.CENTER);
         button.setTextSize(12);
-        button.setPadding(dp(10), 0, dp(10), 0);
-        applyRefreshStyle(button);
+        button.setPadding(dp(6), 0, dp(6), 0);
+        applyAutoRefreshStyle(button);
+        button.setClickable(true);
+        button.setFocusable(true);
         button.setOnClickListener(v -> {
             mAutoRefresh = !mAutoRefresh;
             if (mAutoRefresh) startAutoRefresh();
             else stopAutoRefresh();
-            applyRefreshStyle(button);
+            applyAutoRefreshStyle(button);
             savePrefs();
         });
         return button;
     }
 
-    private void applyRefreshStyle(TextView button) {
+    private void applyAutoRefreshStyle(TextView button) {
         button.setText(mAutoRefresh ? "自动更新 开" : "自动更新 关");
         button.setTextColor(mAutoRefresh ? C_ON_TEXT : C_TEXT);
         button.setBackground(mAutoRefresh
                 ? buttonBg(C_ON, 0, C_ON_PRESSED, 0)
                 : buttonBg(C_BTN, C_BTN_STROKE, C_BTN_PRESSED, C_BTN_PRESSED_STROKE));
+    }
+
+    /** 第二行最右：设置入口（跟随时段 + 每次加载根数） */
+    private TextView settingsButton() {
+        TextView button = new TextView(this);
+        button.setText(R.string.market_settings);
+        button.setGravity(Gravity.CENTER);
+        button.setTextSize(12);
+        button.setPadding(dp(10), 0, dp(10), 0);
+        button.setTextColor(C_TEXT);
+        button.setBackground(buttonBg(C_BTN, C_BTN_STROKE, C_BTN_PRESSED, C_BTN_PRESSED_STROKE));
+        button.setClickable(true);
+        button.setFocusable(true);
+        button.setOnClickListener(v -> showSettingsDialog());
+        return button;
+    }
+
+    /** 根数档位在 BAR_LIMITS 中的下标，找不到返回 -1 */
+    private int barLimitIndex(int value) {
+        for (int i = 0; i < BAR_LIMITS.length; i++) {
+            if (BAR_LIMITS[i] == value) return i;
+        }
+        return -1;
+    }
+
+    /** 设置弹窗：跟随时段 + 每次加载根数；确定后统一应用并按需重新取数 */
+    private void showSettingsDialog() {
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(16), dp(8), dp(16), dp(4));
+
+        // 跟随时段（刷新间隔）单选
+        TextView refreshTitle = new TextView(this);
+        refreshTitle.setText(R.string.market_settings_refresh_title);
+        refreshTitle.setTextSize(13);
+        refreshTitle.setTextColor(C_TEXT);
+        refreshTitle.setPadding(0, dp(2), 0, dp(2));
+        content.addView(refreshTitle, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        RadioGroup refreshGroup = new RadioGroup(this);
+        refreshGroup.setOrientation(LinearLayout.HORIZONTAL);
+        int refreshChecked = Math.max(0, Arrays.asList(REFRESH_CODES).indexOf(mRefresh));
+        for (int i = 0; i < REFRESH_CODES.length; i++) {
+            RadioButton rb = new RadioButton(this);
+            rb.setText(REFRESH_LABELS[i]);
+            rb.setTextSize(12);
+            rb.setTextColor(C_TEXT);
+            rb.setPadding(dp(1), 0, dp(1), 0);
+            rb.setId(i + 1);
+            rb.setChecked(i == refreshChecked);
+            refreshGroup.addView(rb, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        content.addView(refreshGroup, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // 每次加载根数说明
+        TextView hint = new TextView(this);
+        hint.setText(R.string.market_settings_bars_hint);
+        hint.setTextSize(12);
+        hint.setTextColor(C_TEXT_DIM);
+        hint.setPadding(0, dp(6), 0, dp(2));
+        content.addView(hint, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // 根数单选：两列排布，选中态跟随当前值。
+        // RadioButton 嵌在 LinearLayout 里时 RadioGroup 不会对它们做互斥（只管直接子 View），
+        // 故这里手动维护互斥与选中下标，确定时直接读下标取档位。
+        final RadioButton[] barsButtons = new RadioButton[BAR_LIMITS.length];
+        final int[] barsChecked = {Math.max(0, barLimitIndex(mBarLimit))};
+        LinearLayout barsContainer = new LinearLayout(this);
+        barsContainer.setOrientation(LinearLayout.VERTICAL);
+        for (int row = 0; row < BAR_LIMITS.length; row += 2) {
+            LinearLayout line = new LinearLayout(this);
+            line.setOrientation(LinearLayout.HORIZONTAL);
+            for (int col = 0; col < 2 && row + col < BAR_LIMITS.length; col++) {
+                int idx = row + col;
+                RadioButton rb = new RadioButton(this);
+                rb.setText(String.valueOf(BAR_LIMITS[idx]));
+                rb.setTextSize(13);
+                rb.setTextColor(C_TEXT);
+                rb.setMinimumWidth(dp(80));
+                rb.setPadding(dp(2), dp(1), dp(2), dp(1));
+                rb.setChecked(idx == barsChecked[0]);   // 设初值在挂监听之前，避免误触发互斥
+                final int myIdx = idx;
+                rb.setOnCheckedChangeListener((buttonView, isChecked) -> {
+                    if (!isChecked) return;
+                    barsChecked[0] = myIdx;
+                    for (int j = 0; j < barsButtons.length; j++) {
+                        if (j != myIdx && barsButtons[j] != null) barsButtons[j].setChecked(false);
+                    }
+                });
+                barsButtons[idx] = rb;
+                line.addView(rb, new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            }
+            barsContainer.addView(line, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        content.addView(barsContainer, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(content);
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.setPadding(dp(12), dp(8), dp(12), dp(12));
+        LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(0, dp(32), 1f);
+        btnLp.setMargins(dp(4), 0, dp(4), 0);
+        final AlertDialog[] ref = new AlertDialog[1];
+        actions.addView(dialogButton(getString(R.string.action_cancel), false,
+                v -> ref[0].dismiss()), btnLp);
+        actions.addView(dialogButton(getString(android.R.string.ok), true, v -> {
+            int refreshId = refreshGroup.getCheckedRadioButtonId();
+            String newRefresh = refreshId > 0 && refreshId <= REFRESH_CODES.length
+                    ? REFRESH_CODES[refreshId - 1] : mRefresh;
+            boolean refreshChanged = !newRefresh.equals(mRefresh);
+            mRefresh = newRefresh;
+            int newLimit = BAR_LIMITS[barsChecked[0]];
+            boolean limitChanged = newLimit != mBarLimit;
+            mBarLimit = newLimit;
+            savePrefs();
+            if (refreshChanged && mAutoRefresh) startAutoRefresh();  // 时段变了按新间隔续跑
+            ref[0].dismiss();
+            if (limitChanged) load();       // 根数变了才重新取数
+        }), btnLp);
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        root.addView(actions, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        ref[0] = new AlertDialog.Builder(this)
+                .setTitle(R.string.market_settings_title)
+                .setView(root)
+                .create();
+        ref[0].show();
     }
 
     private void updateMarksBtn() {
@@ -1098,7 +1226,7 @@ public class MarketActivity extends AppCompatActivity {
             });
             return;
         }
-        QuoteSource.load(mSource, symbol, mInterval, LIMIT, new QuoteSource.Callback() {
+        QuoteSource.load(mSource, symbol, mInterval, mBarLimit, new QuoteSource.Callback() {
             @Override
             public void onLoaded(String source, String code, List<Quote> quotes) {
                 if (!isCurrent(seq)) return;      // 期间标的 / 周期已换，这次结果作废
