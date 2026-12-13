@@ -232,6 +232,7 @@
                 <Button android:id="@+id/key_up" style="@style/CtrlKeyMini" android:text="↑" />
                 <Button android:id="@+id/key_down" style="@style/CtrlKeyMini" android:text="↓" />
                 <!-- 显示与清理 -->
+                <Button android:id="@+id/key_keyboard" style="@style/CtrlKeyMini" android:text="键盘" />
                 <Button android:id="@+id/key_font_minus" style="@style/CtrlKeyMini" android:text="A-" />
                 <Button android:id="@+id/key_font_plus" style="@style/CtrlKeyMini" android:text="A+" />
                 <Button android:id="@+id/key_theme" style="@style/CtrlKeyMini" android:text="主题" />

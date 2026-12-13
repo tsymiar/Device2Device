@@ -42,11 +42,12 @@ struct FileHeader {
     uint32_t currentChunk;   // 当前分片索引
     uint64_t transSize;      // 已传输大小
     uint8_t  event;          // 事件码 FILE_EVT_*（COMPLETE/CANCEL/PULL/RESP 时携带）
-    uint8_t  reserved[24];   // 保留（补齐到 64 字节）
+    uint32_t crc32;          // 分片数据 CRC32（网络字节序，0=无校验/旧版本对端）
+    uint8_t  reserved[20];   // 保留（补齐到 64 字节）
 };
 #pragma pack(pop)
 
-// 协议头必须是 64 字节：改动字段会在此编译失败，避免两端"头长度对不上"。
+// 协议头必须是 64 字节（字段 44 字节 + reserved 补齐）：改动字段长度会编译失败。
 static_assert(sizeof(FileHeader) == 64, "FileHeader must be exactly 64 bytes");
 
 // 与 Mac/Transfer 的 FT_EVT_* 一一对应；UI 按事件码判定状态，不解析状态字符串。

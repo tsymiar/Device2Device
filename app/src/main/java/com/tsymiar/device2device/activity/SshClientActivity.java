@@ -98,6 +98,7 @@ public class SshClientActivity extends AppCompatActivity {
     private Button mKeyFontPlus;
     private Button mKeyTheme;
     private Button mKeyClear;
+    private Button mKeyKeyboard;
 
     private View mFabSend;
     private View mFabRestore;
@@ -159,6 +160,7 @@ public class SshClientActivity extends AppCompatActivity {
         mKeyFontPlus = findViewById(R.id.key_font_plus);
         mKeyTheme = findViewById(R.id.key_theme);
         mKeyClear = findViewById(R.id.key_clear);
+        mKeyKeyboard = findViewById(R.id.key_keyboard);
         mFabSend = findViewById(R.id.fab_send);
         mFabRestore = findViewById(R.id.fab_send_restore);
 
@@ -177,11 +179,7 @@ public class SshClientActivity extends AppCompatActivity {
         mOutput.addOnLayoutChangeListener((v, left, top, right, bottom,
                                            oldLeft, oldTop, oldRight, oldBottom) -> {
             if ((right - left) != (oldRight - oldLeft)) {
-                int[] pty = terminalPtySize();
-                mAnsi.setCols(pty[0]);
-                if (mCore.isConnected()) {
-                    mCore.resizePty(pty[0], pty[1]);
-                }
+                syncTerminalSize();
             }
         });
 
@@ -207,6 +205,8 @@ public class SshClientActivity extends AppCompatActivity {
             mScroll.post(() -> mScroll.fullScroll(View.FOCUS_DOWN));
         }
         SshClientHolder.get().setListener(text -> runOnUiThread(() -> appendServerOutput(text)));
+        // 对端断开（pump 读到 EOF/异常）时把 UI 同步回未连接态，避免按钮停在「断开」却发不出命令
+        mCore.setConnectionListener(reason -> runOnUiThread(() -> handleRemoteDisconnect(reason)));
         if (mCore.isConnected()) {
             mConnectBtn.setText(R.string.ssh_disconnect);
             setConnectedUi(true);
@@ -313,6 +313,8 @@ public class SshClientActivity extends AppCompatActivity {
             Toast.makeText(this, getString(R.string.ssh_theme_prefix, THEMES[mThemeIndex].name), Toast.LENGTH_SHORT).show();
         });
         mKeyClear.setOnClickListener(v -> clearHistory());
+        // 显式唤起软键盘：连接后即使键盘曾被收起，点它也能重新聚焦终端输入并弹出键盘
+        mKeyKeyboard.setOnClickListener(v -> focusTerminalInput());
 
         mConnectBtn.setOnClickListener(v -> {
             if (mCore.isConnected() || mConnecting) {
@@ -363,6 +365,9 @@ public class SshClientActivity extends AppCompatActivity {
                             mFontSize = next;
                             applyFontSize();
                             prefs().edit().putInt("font_size", mFontSize).apply();
+                            // 字号变了每行列数就变了，立刻同步 PTY，让服务端按新宽度折行，
+                            // 不必等下次连接才生效
+                            syncTerminalSize();
                         }
                         return true;
                     }
@@ -542,6 +547,18 @@ public class SshClientActivity extends AppCompatActivity {
         setInputsEnabled(true);
     }
 
+    /** 对端主动断开：Core 的 pump 线程回调，切回 UI 后把状态栏/按钮/工具栏恢复成未连接态 */
+    private void handleRemoteDisconnect(String reason) {
+        mConnecting = false;
+        mConnectBtn.setText(R.string.ssh_connect);
+        mConnectBtn.setEnabled(true);
+        setConnectedUi(false);
+        setInputsEnabled(true);
+        updateConnStatus();
+        SshClientService.stop(getApplicationContext());
+        appendOutput("— 连接已断开（" + reason + "）—\n");
+    }
+
     /** 主机密钥变了：默认拒绝，用户明确确认后才清掉旧指纹重连 */
     private void showHostKeyWarning(String host, int port, SshClientCore.HostKeyChangedException e) {
         resetAfterFailure();
@@ -576,7 +593,7 @@ public class SshClientActivity extends AppCompatActivity {
 
     private void setConnectedUi(boolean connected) {
         Button[] keys = {mKeyEnter, mKeyCtrlC, mKeyTab, mKeyEsc, mKeyLeft, mKeyRight,
-                mKeyHome, mKeyEnd, mKeyUp, mKeyDown};
+                mKeyHome, mKeyEnd, mKeyUp, mKeyDown, mKeyKeyboard};
         for (Button b : keys) {
             b.setEnabled(connected);
         }
@@ -803,10 +820,25 @@ public class SshClientActivity extends AppCompatActivity {
         mFontSizeFloat = next;
         applyFontSize();
         prefs().edit().putInt("font_size", mFontSize).apply();
-        // 字号变了每行列数就变了：PTY 宽度跟着屏幕走，服务端折行才与显示一致
+        syncTerminalSize();
+    }
+
+    /**
+     * 字号/输出区尺寸变化后同步渲染网格与服务端 PTY。
+     * post 到下一帧，确保 TextView 已按新字号完成 layout，取到的行高/列数才是新值；
+     * 连续缩放时用 removeCallbacks 去重，只保留最后一次计算。
+     */
+    private final Runnable mSyncSizeRunnable = () -> {
         int[] pty = terminalPtySize();
         mAnsi.setCols(pty[0]);
-        mCore.resizePty(pty[0], pty[1]);
+        if (mCore.isConnected()) {
+            mCore.resizePty(pty[0], pty[1]);
+        }
+    };
+
+    private void syncTerminalSize() {
+        mOutput.removeCallbacks(mSyncSizeRunnable);
+        mOutput.post(mSyncSizeRunnable);
     }
 
     /**

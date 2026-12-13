@@ -1,12 +1,7 @@
 #!/usr/bin/env python3
-"""Generate the Device2Device architecture diagram — image/device2device.png.
+"""Generate image/device2device.png from the data-driven layer definitions below.
 
-The layout is data-driven: each layer declares its cards, grid geometry,
-optional hub card and intra-layer dependencies; shared helpers draw them.
-Fonts are discovered at runtime (Linux / macOS / Windows), so no path
-editing is needed to run the script on a different machine.
-
-Usage:  python3 tools/generate_diagram.py
+Usage: python3 tools/generate_diagram.py
 """
 
 import math
@@ -148,9 +143,7 @@ def draw_card(x, y, w, h, header_color, title, lines):
         ly += lh
 
 def draw_mini_card(x, y, w, h, header_color, title, desc):
-    """Compact secondary card — thin header + single line.
-    Short (stacked) minis shrink their band and text so neither the title
-    nor the description is ever clipped by the card edge or the next mini."""
+    """Compact stacked card; short minis shrink band/text to avoid clipping."""
     r = int(12*S)
     rr(draw, (x, y, x+w, y+h), r, fill=(255,255,255,255), outline=header_color, width=int(2*S))
     small = h < int(150*S)
@@ -176,9 +169,7 @@ def draw_layer_header(x, y, color_bar, accent_color, title, subtitle=""):
     return y + bar
 
 def draw_layer_bg(x, y, w, h, bg_color):
-    """Subtle tinted background behind a layer's cards.
-    Matches header width exactly, fully contains cards and shadows.
-    Top corners are square, bottom corners are rounded."""
+    """Tinted background behind a layer's cards (square top, rounded bottom)."""
     r = int(24*S)
     content_x = x + LEFT_ZONE
     content_r = x + LAYER_W
@@ -189,7 +180,7 @@ def draw_layer_bg(x, y, w, h, bg_color):
     draw.rectangle((content_x, bg_top, content_r, bg_top + r), fill=bg_color)
 
 def draw_layer_arrow(mid_x, y_top, y_bot, label, color):
-    """Draw connecting arrow between layers — connects edge to edge, centered at W//2."""
+    """Vertical connector between two layers."""
     y1 = y_top
     y2 = y_bot
     if y2 <= y1 + int(10*S):
@@ -208,9 +199,7 @@ def draw_layer_arrow(mid_x, y_top, y_bot, label, color):
         draw.text((lx, ly), label, fill=color, font=font_micro)
 
 def compute_card_width(items, cols, usable_w, gap_ratio=0.30):
-    """Compute content-adapted card width for layers WITH intra-layer arrows.
-    Strategy: enforce gap >= ratio * card_w, shrink cards to widen gaps
-    so arrows are clearly visible between cards."""
+    """Size cards so intra-layer arrow gaps stay visible."""
     pad = int(24*S)
     max_w = 0
     for item in items:
@@ -237,9 +226,7 @@ def compute_card_width(items, cols, usable_w, gap_ratio=0.30):
         card_w = (usable_w - (cols - 1) * h_gap) // cols
         card_w = max(card_w, min_card_w)
 
-    # Hard guarantee: the grid must fit the usable width. When content is too
-    # wide for the column count, keep a gap that still fits arrow labels and
-    # shrink the cards — text may get tight, but nothing is ever clipped.
+    # Hard fit: shrink cards so the grid never exceeds usable width.
     if cols * card_w + (cols - 1) * h_gap > usable_w:
         h_gap  = max(min(h_gap, int(40*S)), int(20*S))
         card_w = (usable_w - (cols - 1) * h_gap) // cols
@@ -249,7 +236,7 @@ def compute_card_width(items, cols, usable_w, gap_ratio=0.30):
     return card_w, h_gap
 
 def uniform_card_width(cols, usable_w):
-    """Maximize card width with minimal gap — for layers WITHOUT intra-layer arrows."""
+    """Max card width with minimal gap (layers without intra-layer arrows)."""
     min_gap = int(6*S)
     card_w = (usable_w - (cols - 1) * min_gap) // cols
     return card_w, min_gap
@@ -275,8 +262,7 @@ def draw_slot_minis(x, y, w, h, entries, color):
         draw_mini_card(x, y + i*seg, w, seg - int(8*S), color, title, desc)
 
 def _label_pill(cx, cy, text, color):
-    """White-backed annotation pill — stays readable even where it crosses
-    card headers, and never looks 'covered' by surrounding ink."""
+    """White-backed annotation pill for arrow labels."""
     lw = draw.textlength(text, font=font_micro)
     th = int(26*S)
     px, py = int(10*S), int(3*S)
@@ -285,9 +271,7 @@ def _label_pill(cx, cy, text, color):
     draw.text((cx - lw//2, cy - th//2), text, fill=color, font=font_micro)
 
 def draw_intra_deps(x_start, y, cols, card_w, card_h, h_gap, deps, color, v_gap=None):
-    """Draw call-flow arrows between cards within a layer.
-    Same-row adjacent: prominent horizontal arrow in gap.
-    Same-row non-adjacent or cross-row: C-shaped bend path above cards."""
+    """Call-flow arrows between cards (straight for adjacent, bent otherwise)."""
     if v_gap is None:
         v_gap = h_gap
     w    = ARROW_W
@@ -393,8 +377,7 @@ def draw_intra_deps(x_start, y, cols, card_w, card_h, h_gap, deps, color, v_gap=
                     draw.text((mid_ax - lw//2, ay - int(38*S)), label, fill=color, font=font_micro)
 
 def draw_ccw_arc(cx, cy, r, deg_start, deg_end, color, width, steps=32):
-    """Draw counter-clockwise arc as smooth polyline.
-    PIL coords: 0°=right, 90°=down, 180°=left, 270°=up.  CCW = angle decreases."""
+    """Counter-clockwise arc as a polyline (PIL: 0°=right, 90°=down)."""
     pts = []
     for i in range(steps + 1):
         deg = deg_start - (deg_start - deg_end) * i / steps
@@ -403,9 +386,7 @@ def draw_ccw_arc(cx, cy, r, deg_start, deg_end, color, width, steps=32):
     draw.line(pts, fill=color, width=width)
 
 def draw_group_label(x, y_top, y_bot, text, color):
-    """Draw standard curly brace '{' + architectural group label on the left.
-    Brace bulge goes LEFT (away from content) — vertical sits LEFT of arc center.
-    No horizontal tick lines — arcs connect smoothly to vertical."""
+    """Left-side curly brace with an architectural group label."""
     brace_x  = x + LEFT_ZONE - int(28*S)
     curve_r  = int(22*S)
     line_w   = int(4*S)
@@ -453,9 +434,7 @@ def draw_group_label(x, y_top, y_bot, text, color):
 
 def draw_hub_fanout(hub_cx, hub_bottom, targets, grid_x, grid_y,
                     cols, card_w, card_h, h_gap, v_gap, color, gap):
-    """Arrows from a hub card's bottom edge down to grid cards.
-    Row 0 targets get a clean vertical drop; row 1 targets route through
-    the column gap so the line never crosses a row-0 card."""
+    """Fan-out arrows from a hub card to grid cards."""
     jsx = hub_cx
     jsy = hub_bottom
     mid_y = jsy + gap // 2
@@ -492,22 +471,7 @@ def draw_hub_fanout(hub_cx, hub_bottom, targets, grid_x, grid_y,
             draw.text((lx - lw//2, mid_y + int(14*S)), label, fill=color, font=font_micro)
 
 def render_layer(cfg, y):
-    """Render one architecture layer at vertical offset y.
-
-    cfg keys:
-      title, subtitle      layer header text
-      bar, accent, bg      header / accent / background colors
-      cols, rows           grid geometry
-      card_h, v_gap        card height and vertical gap
-      gap_ratio            None → uniform card width, else arrows get wider gaps
-      items                grid cards: (name, color, [lines]) or None for empty slots
-      minis                {slot_index: [(title, desc), ...]} compact cards
-      deps                 [(from_idx, to_idx, label)] intra-layer arrows
-      hub                  {title, lines, color, h} card centered above the grid
-      hub_targets          [(flat_idx, label)] fan-out arrows from the hub
-      right_room           extra right padding inside the layer background
-    Returns (header_top, bottom) for group-label bookkeeping.
-    """
+    """Render one layer; cfg is a data dict of colors/grid/items/deps/hub."""
     cols, rows = cfg["cols"], cfg["rows"]
     v_gap  = cfg.get("v_gap", int(16*S))
     card_h = cfg["card_h"]
@@ -594,10 +558,7 @@ layer_boundaries = []  # (y_start, y_end, group_name, group_color)
 # LAYER DEFINITIONS
 # ============================================================
 
-# ---- Layer 1: Activities — Indigo (Presentation / UI) ----
-# Grid 7-col × 2-row; SelectActivity is the hub above the grid.
-# Slot 6 (col 6 row 0) is empty since the "鸣谢" menu was removed;
-# slot 13 (col 6 row 1) holds MyGit + Bugger as stacked half-height mini cards.
+# Layer 1: Activities — 7×2 grid, SelectActivity hub; slot 13 stacks two minis.
 LAYER_ACTIVITIES = {
     "title":    "Activities Layer",
     "subtitle": "Java / Android UI \u2014 13 Activity Screens",
@@ -665,7 +626,7 @@ LAYER_SERVICES = {
         ("ToastNotificationService",TEAL_900,["Global Toast",          "3s Auto-dismiss"]),
         ("ChatBoxDialog",          TEAL_800, ["Multi-provider AI Chat","Streaming Response"]),
         ("FileMsgDialog",          TEAL_800, ["File Transfer UI",      "Progress Callback"]),
-        ("LanMsgDialog",           TEAL_800, ["LAN Messenger",         "KCP Text / Image"]),
+        ("LanMsgDialog",           TEAL_800, ["LAN Messenger (KCP)",   "Text / Image / Voice + Zoom"]),
         ("GameDialog",             TEAL_800, ["Voice Deduction Board", "Full-screen Game"]),
         ("EventNotify/Handle",     TEAL_900, ["Observer Events",       "Component Comm"]),
         ("Home Widgets",           TEAL_800, ["Compass + 3 Market Widgets", "RemoteViews / Config"]),
@@ -687,7 +648,7 @@ LAYER_JNI = {
     "dep_color": DORANGE_500, "mini_color": DORANGE_900,
     "items": [
         ("CallbackWrapper", DORANGE_800, ["Message / PubSub / Toast", "SetIntField(receiver)", "Thread-safe dispatch"]),
-        ("NetworkWrapper",  DORANGE_800, ["TCP / UDP / KCP / File",   "LAN Messenger (KCP)",  "Socket management"]),
+        ("NetworkWrapper",  DORANGE_800, ["TCP / UDP / KCP / File",   "LAN Text / Image / Voice", "Socket management"]),
         ("ViewWrapper",     DORANGE_800, ["GPU (EGL/GLES2)",          "CPU Bitmap Rendering", "TextureView binding"]),
         ("MediaWrapper",    DORANGE_900, ["PCM \u2194 WAV Convert",   "YUV \u2194 RGB Convert", "Audio Record / Play"]),
         ("TimeWrapper",     DORANGE_900, ["Timestamp Acquisition",    "Clock Synchronization","JvmMethods bridge"]),
@@ -707,13 +668,13 @@ LAYER_NATIVE = {
         "lines": ["All JNI Entry Points (5 Wrappers)",
                   "Network: UDP/TCP/KCP Server+Client",
                   "Pub/Sub: StartSubscribe / Publish",
-                  "LAN Messenger + File Transfer"],
+                  "LAN Voice (MSA/MRA) + File Transfer"],
     },
     "items": [
         ("Socket Layer",     GREEN_800, ["UDP Multicast Server/Client",
                                          "TCP Server / KCP Reliable UDP",
-                                         "FileMsgSocket (64KB chunk)",
-                                         "LanMessenger (KCP over UDP)"]),
+                                         "FileMsgSocket (64KB chunk + CRC32)",
+                                         "LanMessenger (KCP: text/image/voice)"]),
         ("scadup Pub/Sub",   GREEN_800, ["Publisher / Subscriber",
                                          "Broker (remote)",
                                          "Async thread pool",
@@ -778,8 +739,8 @@ LAYER_COMM = {
                                             "Real-time broadcast data",
                                             "Low-latency transmission"]),
         ("KCP Reliable UDP", BLUEGREY_800, ["ARQ-based reliable transport",
-                                            "Lower latency than TCP",
-                                            "Configurable window size"]),
+                                            "Text / Image / Voice messages",
+                                            "ACK + dedupe + fragmentation"]),
         ("TCP Sockets",      BLUEGREY_800, ["Connection-oriented stream",
                                             "File transfer support",
                                             "HTTP embedded server"]),
@@ -939,19 +900,11 @@ for i, (color, label) in enumerate(legend_items):
     rr(draw, (cx, cy, cx+mark_sz, cy+mark_sz), int(6*S), fill=color)
     draw.text((cx+mark_sz+int(14*S), cy+int(4*S)), label, fill=TEXT_SECONDARY, font=font_body)
 
-# ============================================================
-# CROP TO CONTENT — nothing may ever stick out of the image
-# ============================================================
-# Crop to the actual ink bounding box plus a guaranteed margin. Should any
-# drawing touch a canvas edge (which would otherwise be clipped), the image
-# is first pasted onto a larger white canvas so every side of the final
-# image carries the margin.
+# Crop to ink bounding box with a guaranteed uniform margin.
 bbox = ImageOps.invert(img.convert("RGB")).getbbox()
 if bbox is None:
     bbox = (0, 0, W, H)
 l, t, r, b = bbox
-# Pad symmetrically (same amount left/right, top/bottom) so the margin stays
-# uniform even when one side of the ink runs close to a canvas edge.
 pad_x = max(EDGE_MARGIN - l, EDGE_MARGIN - (W - r), 0)
 pad_y = max(EDGE_MARGIN - t, EDGE_MARGIN - (H - b), 0)
 if pad_x or pad_y:

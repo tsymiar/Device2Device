@@ -30,6 +30,7 @@ import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * SSH 客户端核心（薄封装 Apache MINA SSHD client）。
@@ -59,6 +60,12 @@ public final class SshClientCore {
     private InputStream shellOut;   // 读取对端
     private Thread pumpThread;
     private volatile OutputListener outputListener;
+    private volatile ConnectionListener connectionListener;
+    /** 连接存活标志：pump 读到 EOF/异常后立即置 false，保证 isConnected() 与 UI 状态一致 */
+    private volatile boolean alive = false;
+    /** 连接建立时刻：刚建连的一小段时间内忽略 window-change，避免 shell 启动期被尺寸变更扰动 */
+    private volatile long connectedAtMs = 0;
+    private static final long RESIZE_GRACE_MS = 1500;
 
     private volatile String serverFingerprint = "";
     private volatile String expectedFingerprint = "";
@@ -78,6 +85,15 @@ public final class SshClientCore {
 
     public void setOutputListener(OutputListener l) {
         this.outputListener = l;
+    }
+
+    /** 连接状态回调：pump 线程检测到对端断开/异常时触发，调用方自行切回 UI */
+    public interface ConnectionListener {
+        void onDisconnected(String reason);
+    }
+
+    public void setConnectionListener(ConnectionListener l) {
+        this.connectionListener = l;
     }
 
     /** 认证参数：密码或私钥二选一（都填则先私钥后密码） */
@@ -190,6 +206,8 @@ public final class SshClientCore {
             shellChannel = shell;
             shellIn = shell.getInvertedIn();
             shellOut = shell.getInvertedOut();
+            alive = true;
+            connectedAtMs = System.currentTimeMillis();
             startPump();
         } catch (Exception e) {
             try {
@@ -205,7 +223,7 @@ public final class SshClientCore {
     }
 
     public boolean isConnected() {
-        return session != null && session.isOpen()
+        return alive && session != null && session.isOpen()
                 && shellChannel != null && shellChannel.isOpen();
     }
 
@@ -327,23 +345,76 @@ public final class SshClientCore {
                     }
                 }
                 Log.i(TAG, "ssh client pump ended: EOF(-1) from server");
+                if (alive) {
+                    alive = false;
+                    notifyDisconnected("对端关闭了连接");
+                }
             } catch (IOException e) {
                 Log.i(TAG, "ssh client pump ended: IOException " + e.getMessage());
+                if (alive) {
+                    alive = false;
+                    notifyDisconnected("连接异常：" + e.getMessage());
+                }
             }
         }, "ssh-client-pump");
         pumpThread.setDaemon(true);
         pumpThread.start();
     }
 
-    /** 会话中途调整 PTY 尺寸（发 window-change，服务端收到后按新宽度重排）；未连接时忽略 */
+    /** pump 线程检测到对端断开时回调 UI（非主线程，调用方自行切回 UI） */
+    private void notifyDisconnected(String reason) {
+        ConnectionListener l = connectionListener;
+        if (l != null) {
+            l.onDisconnected(reason);
+        }
+    }
+
+    /**
+     * 会话中途调整 PTY 尺寸：把 window-change 请求投递到 writer 单线程队列，
+     * 与命令写入严格串行。绝不能在 UI 线程直接 ch.sendWindowChange——那会与
+     * writer 线程对同一 ChannelShell 的写并发，导致 SSH 包交错、服务端解析失败而断连
+     * （缩放时高频触发，必然踩中）。
+     * 缩放期间请求密集，用 pending 合并为最后一次尺寸，只排一个任务，避免刷屏式 window-change。
+     */
+    private final int[] pendingResize = new int[]{-1, -1};
+    private final AtomicBoolean resizeScheduled = new AtomicBoolean(false);
+
     public void resizePty(int cols, int rows) {
-        ChannelShell ch = shellChannel;
-        if (ch == null) {
+        if (!alive) {
             return;
         }
         cols = Math.max(20, cols);
         rows = Math.max(5, rows);
         if (cols == ptyCols && rows == ptyRows) {
+            return;
+        }
+        synchronized (pendingResize) {
+            pendingResize[0] = cols;
+            pendingResize[1] = rows;
+        }
+        if (resizeScheduled.compareAndSet(false, true)) {
+            writer.execute(this::drainResize);
+        }
+    }
+
+    /** 在 writer 线程执行：取合并后的最新尺寸发 window-change，保证与数据流同线程串行 */
+    private void drainResize() {
+        int cols, rows;
+        synchronized (pendingResize) {
+            cols = pendingResize[0];
+            rows = pendingResize[1];
+            resizeScheduled.set(false);
+        }
+        ChannelShell ch = shellChannel;
+        if (ch == null || !alive) {
+            return;
+        }
+        // 刚建连时 shell 还在启动，此时发 window-change 会扰动部分服务端的 shell；
+        // 连接时已按屏幕尺寸设置了 PTY，宽限期内无需再发。
+        if (System.currentTimeMillis() - connectedAtMs < RESIZE_GRACE_MS) {
+            return;
+        }
+        if (cols < 0 || (cols == ptyCols && rows == ptyRows)) {
             return;
         }
         try {
@@ -356,6 +427,7 @@ public final class SshClientCore {
     }
 
     public void disconnect() {
+        alive = false;
         Thread t = pumpThread;
         if (t != null) {
             t.interrupt();

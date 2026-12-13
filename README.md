@@ -16,6 +16,8 @@ UI in Java, heavy lifting in C++ via JNI.
 
 ![Architecture](image/device2device.png)
 
+> Regenerate: `python3 tools/generate_diagram.py` (data-driven layer definitions in the script).
+
 ### Stack
 
 | Category | Technologies |
@@ -23,11 +25,11 @@ UI in Java, heavy lifting in C++ via JNI.
 | Platform | Android **API 26+**, target / compile 31 |
 | Language | Java, C++11 |
 | Native | JNI, CMake 3.18.1, NDK 23, OpenGL ES 2.0, OpenSL ES, ARM NEON |
-| Network | Bluetooth RFCOMM, TCP, UDP multicast, KCP, LAN messenger (KCP over UDP), HTTP, SSH |
+| Network | Bluetooth RFCOMM, TCP, UDP multicast, KCP, LAN messenger (KCP over UDP: text/image/voice), HTTP, SSH |
 | Market Data | Keyless HTTPS: Tencent, Eastmoney, Sina, Binance, Frankfurter (ECB) |
-| Media | AudioRecord/Track, MediaExtractor, YUV↔RGB, PCM↔WAV, native audio DSP (IIR filters, noise gate, voice / periodic-noise enhancement) |
+| Media | AudioRecord/Track, MediaRecorder/Player (AAC m4a voice), MediaExtractor, YUV↔RGB, PCM↔WAV, native audio DSP (IIR filters, noise gate, voice / periodic-noise enhancement) |
 | 3D | Parametric mesh + SDF/SurfaceNets, OBJ/MTL export |
-| UI | Material Components, ConstraintLayout, custom views, Day/Night |
+| UI | Material Components, ConstraintLayout, custom views (pinch-zoom image preview), Day/Night |
 | Build | Gradle 7.0.2 (AGP 4.1), JDK 8 / 11 |
 
 ### Layout
@@ -48,9 +50,10 @@ app/src/main/
 │   ├── avatar/         # AnnyModel/Targets/Params, MeshBuilder, HumanMesh, Renderer, PhotoAnalyzer
 │   ├── acceleration/   # Sensor & voice modules
 │   ├── entity/ event/  # Data entities (incl. SshConnection), observer bus
-│   ├── utils/ view/    # Utilities (Atom, SoundRecord, HttpsRequest, Ssh session /
-│   │                   #   key / known-hosts stores …), custom views
-│   │                   #   (KLineView, DeductionBoard / DeductionGameScreen …)
+│   ├── utils/ view/    # Utilities (Atom, SoundRecord, LanVoiceMemo (AAC voice),
+│   │                   #   HttpsRequest, Ssh session / key / known-hosts stores …),
+│   │                   #   custom views (ZoomableImageView, KLineView,
+│   │                   #   DeductionBoard / DeductionGameScreen …)
 │   └── wrapper/        # JNI bridge: callback, network, view, media, time
 └── cpp/                # JniMethods, bitmap, callback, codec, convert, display,
                         #   message, socket (kcp submodule), scadup (submodule),
@@ -63,9 +66,13 @@ app/src/main/
 
 **Bluetooth** — scanning & pairing, bidirectional RFCOMM serial with directional commands, auto logging, draggable floating receive window.
 
-**Networking** — TCP / UDP multicast / KCP reliable UDP, LAN messenger (KCP-over-UDP text & image chat with UDP-broadcast peer discovery), Pub/Sub floating dialogs, chunked file transfer with progress (LAN auto-discovery via UDP `8801` beacons), HTTP file server (FS + SAF, sortable listing, in-page viewer), SSH server on port 2222.
+**Networking** — TCP / UDP multicast / KCP reliable UDP, LAN messenger (KCP-over-UDP text / image / **voice** chat with UDP-broadcast peer discovery), Pub/Sub floating dialogs, chunked file transfer with per-chunk **CRC32 integrity check** and progress (LAN auto-discovery via UDP `8801` beacons), HTTP file server (FS + SAF, sortable listing, in-page viewer), SSH server on port 2222.
 
-**LAN messenger** — `LanMsgDialog`: one KCP-over-UDP socket bound to `0.0.0.0:<port>` (default `39000`) is both client and server — no connect handshake, peers are addressed by IP; periodic UDP announcement (multicast `239.255.88.2` + global/subnet broadcast fallback on port `39001`, unicast reply so both sides pair in one round trip) with 45 s timeout eviction that tolerates Wi-Fi doze; a 3-char wire protocol — `WAN`/`WRP` announce/reply, `WMS` whole message (`WMS|type|id|device|ip|port|selfId|body`), `WFR` fragment; delivery is ACK-verified (up to 3 attempts, 3 s ACK / 15 s image timeout) with id-based dedupe; oversized images are fragmented (32 KB chunks, ≤64 pieces, 30 s reassembly timeout). Native events reach Java as `LAN_PEER` (`PAD`/`PDL`/`PCL`) and `LAN_MESSAGE` (`MLN`/`MST`/`MSI`/`MDV`/`MUD`/`MSF`/`MRT`/`MRI`) — new verbs are appended to the enum tail. Discovery address / port configurable.
+**LAN messenger** — `LanMsgDialog`: one KCP-over-UDP socket bound to `0.0.0.0:<port>` (default `39000`) is both client and server — no connect handshake, peers are addressed by IP; periodic UDP announcement (multicast `239.255.88.2` + global/subnet broadcast fallback on port `39001`, unicast reply so both sides pair in one round trip) with 45 s timeout eviction that tolerates Wi-Fi doze; a 3-char wire protocol — `WAN`/`WRP` announce/reply, `WMS` whole message (`WMS|type|id|device|ip|port|selfId|body`), `WFR` fragment; delivery is ACK-verified (up to 3 attempts, 3 s ACK / 15 s image-and-voice timeout) with id-based dedupe; oversized payloads are fragmented (32 KB chunks, ≤64 pieces, 30 s reassembly timeout). Message types: `C` text, `I` image, `V` voice; native events reach Java as `LAN_PEER` (`PAD`/`PDL`/`PCL`) and `LAN_MESSAGE` (`MLN`/`MST`/`MSI`/`MSA`/`MDV`/`MUD`/`MSF`/`MRT`/`MRI`/`MRA`) — new verbs are appended to the enum tail. Discovery address / port configurable.
+
+**Voice messages** — push-to-record AAC/m4a (16 kHz mono, 32 kbps, ≤30 s / 256 KB base64), matching the Mac/Transfer peer. The wire carries only base64 (no duration): the sender uses its real record time, the receiver probes the m4a with `MediaPlayer` for the exact length. Bubbles show `▶ m:ss` and toggle play/pause; recording shows a live timer and auto-sends at the cap. **Image preview** is full-screen with pinch/double-tap zoom and pan on a translucent backdrop.
+
+**File transfer integrity** — `FileHeader` carries a per-chunk `crc32` (network byte order; `0` skips the check for legacy peers). Both send and receive paths verify each 64 KB chunk with IEEE CRC32; a mismatch aborts the transfer, deletes the partial file and reports `FILE_EVT_TRANSFER_CANCELLED`.
 
 **Market quotes** — `MarketActivity` + `KLineView`; keyless feeds from `auto` (smart pick + fallback), `tencent`, `eastmoney`, grouped A-share, gold, crude-oil and USD sources, plus `binance`. Code / name / pinyin picker, candles and intraday trend line, MA + MACD / RSI / KDJ, nine-turn and rebound signals, drag-pan, pinch-zoom, crosshair with cap / float cap / turnover / PE, and a configurable refresh interval (default: 15 s during trading hours / 2 min when closed). Market widget symbol pickers use the same grouped source categories as the quote page.
 
@@ -125,7 +132,7 @@ MIT
 
 ## Recent Changes
 
-- **2026-12:** `./build.sh install` with adb reconnect/retry; WAV/PCM recording and audio DSP controls; market source grouping and K-line polish; file picker / sharing improvements; UI tweaks.
+- **2026-12:** LAN voice messages (AAC/m4a, `V`/`MSA`/`MRA`, real-duration probe) and zoomable image preview; per-chunk CRC32 in file transfer; Mac/Transfer protocol sync (chat port 39000 / discovery 39001, multicast 239.255.88.2); `./build.sh install` with adb reconnect/retry; WAV/PCM recording and audio DSP controls; market source grouping and K-line polish; file picker / sharing improvements; UI tweaks.
 - **2026-11:** LAN chat protocol (KCP discovery, ACK/dedupe, fragments) and UI; FileMsg transfer / discovery / share flow; SSH client; configurable market refresh, widgets, compass and general polish.
 - **2026-10:** KCP messenger, voiceprint deduction board, market heatmap and widgets, AI chat providers, system / avatar / sensor updates.
 - **2026-09:** Anny avatar, K-line and quote widgets, SSH server / HTTP / SAF fixes, sensor UI.

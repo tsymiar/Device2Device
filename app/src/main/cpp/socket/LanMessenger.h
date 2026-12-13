@@ -65,7 +65,7 @@ struct LanOutgoing {
     int port = 0;
     std::string body;
     unsigned long long id = 0;
-    /** 'C' = chat (needs an ACK back), 'A' = ACK (acking an ACK would never settle) */
+    /** 'C'=chat / 'I'=image / 'V'=voice (all need an ACK), 'A'=ACK (never ACK an ACK) */
     char type = 'C';
 };
 
@@ -78,7 +78,7 @@ struct LanPending {
     int port = 0;
     std::string body;
     unsigned long long id = 0;
-    /** 'C' chat or 'I' image: both are resent the same way, only the display differs */
+    /** 'C' chat / 'I' image / 'V' voice: all resent the same way, only display differs */
     char type = 'C';
     int attempt = 0;
     /** when to act next: send again, or give up */
@@ -91,7 +91,7 @@ struct LanPending {
 
 /** One message being put back together from its pieces; key = "ip:id" */
 struct LanFragment {
-    /** 'C' chat or 'I' image */
+    /** 'C' chat / 'I' image / 'V' voice */
     char type = 'C';
     std::string name;
     std::string ip;
@@ -152,6 +152,8 @@ public:
     int sendText(const std::string& ip, int port, const std::string& text);
     /** Send one image, already encoded to base64 by the caller */
     int sendImage(const std::string& ip, int port, const std::string& base64);
+    /** Queue a base64 AAC voice memo to a peer (same size cap as images) */
+    int sendAudio(const std::string& ip, int port, const std::string& base64);
 
 private:
     LanMessenger();

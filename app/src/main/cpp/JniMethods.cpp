@@ -1386,6 +1386,21 @@ JNIEXPORT jint JNICALL CPP_FUNC_NETWORK(sendLanImage)(JNIEnv* env, jclass,
     return LanMessenger::instance().sendImage(address, port, body);
 }
 
+JNIEXPORT jint JNICALL CPP_FUNC_NETWORK(sendLanAudio)(JNIEnv* env, jclass,
+                                                       jstring ip, jint port, jstring base64)
+{
+    std::string address = Jstring2Cstring(env, ip);
+    std::string body = Jstring2Cstring(env, base64);
+    if (address.empty() || port <= 0 || body.empty()) {
+        return -1;
+    }
+    std::lock_guard<std::mutex> lock(g_lanMutex);
+    if (!LanMessenger::instance().isRunning()) {
+        return -2;
+    }
+    return LanMessenger::instance().sendAudio(address, port, body);
+}
+
 JNIEXPORT void JNICALL CPP_FUNC_NETWORK(refreshLanPeers)(JNIEnv*, jclass)
 {
     std::lock_guard<std::mutex> lock(g_lanMutex);

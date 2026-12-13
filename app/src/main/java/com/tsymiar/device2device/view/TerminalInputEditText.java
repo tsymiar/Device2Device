@@ -1,6 +1,7 @@
 package com.tsymiar.device2device.view;
 
 import android.content.Context;
+import android.os.SystemClock;
 import android.text.Editable;
 import android.util.AttributeSet;
 import android.view.KeyEvent;
@@ -32,13 +33,19 @@ public class TerminalInputEditText extends AppCompatAutoCompleteTextView {
     }
 
     private InputSink mSink;
+    /** 上次触发回车的时间戳：软键盘常把一次回车同时发成 commitText("\n") 和
+     *  KeyEvent(ENTER) 两条路径，这里做去重，避免向服务端发两次 \r 导致命令执行两遍 */
+    private long mLastEnterMs = 0;
+    private static final long ENTER_DEDUPE_MS = 300;
 
     public TerminalInputEditText(Context context) {
         super(context);
+        installEditorActionListener();
     }
 
     public TerminalInputEditText(Context context, AttributeSet attrs) {
         super(context, attrs);
+        installEditorActionListener();
     }
 
     public void setInputSink(InputSink sink) {
@@ -52,9 +59,14 @@ public class TerminalInputEditText extends AppCompatAutoCompleteTextView {
         if (base == null) {
             return null;
         }
-        // 让输入法知道这是「发送」动作，且不因多行而改回车语义
-        outAttrs.imeOptions = EditorInfo.IME_ACTION_SEND | EditorInfo.IME_FLAG_NO_ENTER_ACTION;
+        // 只声明「发送」动作：不要加 IME_FLAG_NO_ENTER_ACTION，否则输入法会把回车
+        // 变成换行文本 commit 进来，与 KeyEvent(ENTER) 叠加成两次发送
+        outAttrs.imeOptions = EditorInfo.IME_ACTION_SEND;
         outAttrs.inputType = EditorInfo.TYPE_CLASS_TEXT | EditorInfo.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+
+        // 单行输入不应收到换行文本；一旦真收到，也由下面的去重逻辑兜住
+        outAttrs.initialSelStart = 0;
+        outAttrs.initialSelEnd = 0;
         return new TerminalInputConnection(base);
     }
 
@@ -65,10 +77,40 @@ public class TerminalInputEditText extends AppCompatAutoCompleteTextView {
         }
     }
 
+    /** 统一的回车入口：300ms 内的重复回车意图只发一次，避免命令执行两遍 */
+    private void fireEnter() {
+        long now = SystemClock.elapsedRealtime();
+        if (now - mLastEnterMs < ENTER_DEDUPE_MS) {
+            keepEmpty();
+            return;
+        }
+        mLastEnterMs = now;
+        if (mSink != null) {
+            mSink.onEnter();
+        }
+        keepEmpty();
+    }
+
     @Override
     protected void onSelectionChanged(int selStart, int selEnd) {
         super.onSelectionChanged(selStart, selEnd);
         keepEmpty();
+    }
+
+    /**
+     * 软键盘「发送」键：实时终端下本地输入框始终为空，命令已逐字透传给服务端，
+     * 但输入法不会为「发送」动作提交换行文本。这里把该动作兜底成一次回车，
+     * 与物理回车、悬浮发送键共用同一个去重入口，保证无输入时点发送也能执行/换行。
+     */
+    private void installEditorActionListener() {
+        setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_SEND
+                    || actionId == EditorInfo.IME_ACTION_DONE) {
+                fireEnter();
+                return true;
+            }
+            return false;
+        });
     }
 
     private final class TerminalInputConnection extends InputConnectionWrapper {
@@ -79,7 +121,43 @@ public class TerminalInputEditText extends AppCompatAutoCompleteTextView {
         @Override
         public boolean commitText(CharSequence text, int newCursorPosition) {
             if (mSink != null && text != null && text.length() > 0) {
-                mSink.onText(text.toString());
+                String s = text.toString();
+                int newlines = 0;
+                for (int i = 0; i < s.length(); i++) {
+                    char c = s.charAt(i);
+                    if (c == '\n' || c == '\r') {
+                        newlines++;
+                    }
+                }
+                if (newlines == 0) {
+                    mSink.onText(s);
+                } else {
+                    // 统计末尾连续的换行符数量，以及中间是否还有换行
+                    int contentEnd = s.length();
+                    while (contentEnd > 0
+                            && (s.charAt(contentEnd - 1) == '\n'
+                            || s.charAt(contentEnd - 1) == '\r')) {
+                        contentEnd--;
+                    }
+                    int trailing = s.length() - contentEnd;
+                    int inner = 0;
+                    for (int i = 0; i < contentEnd; i++) {
+                        char c = s.charAt(i);
+                        if (c == '\n' || c == '\r') {
+                            inner++;
+                        }
+                    }
+                    if (inner == 0 && trailing == 1) {
+                        // 单行正文 + 行尾一个换行：输入法把回车当文本提交，转成一次回车
+                        if (contentEnd > 0) {
+                            mSink.onText(s.substring(0, contentEnd));
+                        }
+                        fireEnter();
+                    } else {
+                        // 多行粘贴：保留换行原样透传，由服务端逐行执行
+                        mSink.onText(s);
+                    }
+                }
             }
             keepEmpty();
             return true;
@@ -135,8 +213,8 @@ public class TerminalInputEditText extends AppCompatAutoCompleteTextView {
                         return true;
                     case KeyEvent.KEYCODE_ENTER:
                     case KeyEvent.KEYCODE_NUMPAD_ENTER:
-                        mSink.onEnter();
-                        keepEmpty();
+                        // 走统一入口去重：软键盘可能同时以文本换行提交了一次回车
+                        fireEnter();
                         return true;
                     case KeyEvent.KEYCODE_TAB:
                         mSink.onControl("\t");

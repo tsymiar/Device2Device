@@ -106,6 +106,7 @@ JNIEXPORT jint JNICALL CPP_FUNC_NETWORK(startLanMessenger)(JNIEnv*, jclass, jstr
 JNIEXPORT void JNICALL CPP_FUNC_NETWORK(stopLanMessenger)(JNIEnv*, jclass);
 JNIEXPORT jint JNICALL CPP_FUNC_NETWORK(sendLanMessage)(JNIEnv*, jclass, jstring ip, jint port, jstring text);
 JNIEXPORT jint JNICALL CPP_FUNC_NETWORK(sendLanImage)(JNIEnv*, jclass, jstring ip, jint port, jstring base64);
+JNIEXPORT jint JNICALL CPP_FUNC_NETWORK(sendLanAudio)(JNIEnv*, jclass, jstring ip, jint port, jstring base64);
 JNIEXPORT void JNICALL CPP_FUNC_NETWORK(refreshLanPeers)(JNIEnv*, jclass);
 JNIEXPORT void JNICALL CPP_FUNC_NETWORK(setLanDiscoveryPort)(JNIEnv*, jclass, jint port);
 JNIEXPORT void JNICALL CPP_FUNC_NETWORK(setLanDiscoveryAddress)(JNIEnv*, jclass, jstring address);

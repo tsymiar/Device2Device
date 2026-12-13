@@ -4,6 +4,8 @@ import android.annotation.SuppressLint;
 import android.app.Dialog;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.Manifest;
 import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -37,10 +39,13 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
+import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 
 import com.tsymiar.device2device.R;
+import com.tsymiar.device2device.utils.LanVoiceMemo;
 import com.tsymiar.device2device.utils.Utils;
+import com.tsymiar.device2device.utils.ZoomableImageView;
 import com.tsymiar.device2device.wrapper.NetworkWrapper;
 
 import java.io.ByteArrayOutputStream;
@@ -68,6 +73,8 @@ public class LanMsgDialog extends Dialog {
 
     /** 选图请求码：SelectActivity 的 Activity Result 回调按它把结果转发回来 */
     public static final int LAN_IMAGE_REQUEST = 1002;
+    /** 语音录音权限请求码：SelectActivity 的 onRequestPermissionsResult 按它转发回来 */
+    public static final int LAN_RECORD_REQUEST = 1003;
 
     private static final class Peer {
         final String ip;
@@ -107,6 +114,7 @@ public class LanMsgDialog extends Dialog {
     private TextView btnClear;
     private EditText etMsg;
     private Button btnSend;
+    private Button btnVoice;
 
     /** 已发现的对端，按发现顺序排（LinkedHashMap 保证列表顺序稳定） */
     private final Map<String, Peer> mPeers = new LinkedHashMap<>();
@@ -181,6 +189,17 @@ public class LanMsgDialog extends Dialog {
     private final java.util.ArrayDeque<View> mPendingImageRows = new java.util.ArrayDeque<>();
     /** 本地气泡等待 MST 事件绑定 id */
     private final java.util.ArrayDeque<View> mPendingTextRows = new java.util.ArrayDeque<>();
+    /** 本地语音气泡等待 MSA 事件绑定 id */
+    private final java.util.ArrayDeque<View> mPendingVoiceRows = new java.util.ArrayDeque<>();
+
+    /** 语音录制/播放，AAC m4a，与 Mac/Transfer 对齐 */
+    private final LanVoiceMemo mVoice = new LanVoiceMemo();
+    /** 到 30 秒自动结束并发送当前录音 */
+    private final Handler mVoiceHandler = new Handler(Looper.getMainLooper());
+    private Runnable mVoiceTimeout = null;
+    /** 录音中每秒刷新按钮上的时长 */
+    private Runnable mVoiceTicker = null;
+    private long mRecordStartMs = 0;
 
     public LanMsgDialog(@NonNull Context context) {
         super(context);
@@ -219,6 +238,10 @@ public class LanMsgDialog extends Dialog {
         btnImage = findViewById(R.id.btn_lan_image);
         if (btnImage != null) {
             btnImage.setOnClickListener(v -> openImagePicker());
+        }
+        btnVoice = findViewById(R.id.btn_lan_voice);
+        if (btnVoice != null) {
+            btnVoice.setOnClickListener(v -> toggleVoiceRecord());
         }
 
         String selfIp = Utils.getLocalWifiIp(getContext());
@@ -560,6 +583,11 @@ public class LanMsgDialog extends Dialog {
         mPeers.clear();
         mPendingTextRows.clear();
         mPendingImageRows.clear();
+        mPendingVoiceRows.clear();
+        cancelVoiceTimeout();
+        cancelVoiceTicker();
+        mVoice.release();
+        restoreVoiceButton();
         refreshPeerLabels();
         releaseMulticastLock();
         if (btnStart != null) {
@@ -690,9 +718,197 @@ public class LanMsgDialog extends Dialog {
         if (btnImage != null) {
             btnImage.setEnabled(mStarted && mTarget != null);
         }
+        if (btnVoice != null) {
+            // 录音中即使暂时无对端也要能结束（结束即发送，没对端会在发送时报错并丢弃）
+            btnVoice.setEnabled(mVoice.isRecording() || (mStarted && mTarget != null));
+        }
     }
 
     // ---------- 图片 ----------
+
+    // ---------- 语音消息 ----------
+
+    /** 点语音按钮：录音中则结束并发送，否则开始录音（先要权限） */
+    private void toggleVoiceRecord() {
+        if (mVoice.isRecording()) {
+            finishVoiceRecord();
+            return;
+        }
+        if (!mStarted || mTarget == null) {
+            Toast.makeText(getContext(), R.string.lan_msg_no_peer, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (mActivity == null) return;
+        if (ActivityCompat.checkSelfPermission(getContext(), Manifest.permission.RECORD_AUDIO)
+                != PackageManager.PERMISSION_GRANTED) {
+            ActivityCompat.requestPermissions(mActivity,
+                    new String[]{Manifest.permission.RECORD_AUDIO}, LAN_RECORD_REQUEST);
+            return;
+        }
+        beginVoiceRecord();
+    }
+
+    /** 权限回调由 SelectActivity 转发进来 */
+    public void onRecordPermissionResult(int requestCode, @NonNull int[] grantResults) {
+        if (requestCode != LAN_RECORD_REQUEST) return;
+        if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+            beginVoiceRecord();
+        } else {
+            Toast.makeText(getContext(), R.string.lan_msg_record_failed, Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void beginVoiceRecord() {
+        if (!mVoice.start(getContext())) {
+            Toast.makeText(getContext(), R.string.lan_msg_record_failed, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        // 录音模式：隐藏输入框、图片和发送按钮，让语音按钮独占整行，
+        // 同时实时显示已录时长（按钮文字随秒数递增）
+        if (etMsg != null) etMsg.setVisibility(View.GONE);
+        if (btnImage != null) btnImage.setVisibility(View.GONE);
+        if (btnSend != null) btnSend.setVisibility(View.GONE);
+        if (btnVoice != null) {
+            setVoiceWeight(1f, 0);
+            btnVoice.setTextColor(resolveColor(R.color.lan_error));
+        }
+        updateSendEnabled();
+        mRecordStartMs = System.currentTimeMillis();
+        updateRecordTickerLabel();
+        mVoiceTicker = new Runnable() {
+            @Override
+            public void run() {
+                if (!mVoice.isRecording()) return;
+                updateRecordTickerLabel();
+                mVoiceHandler.postDelayed(this, 200);
+            }
+        };
+        mVoiceHandler.post(mVoiceTicker);
+        // 30 秒到点自动结束并发送
+        cancelVoiceTimeout();
+        mVoiceTimeout = () -> {
+            mVoiceTimeout = null;
+            finishVoiceRecord();
+        };
+        mVoiceHandler.postDelayed(mVoiceTimeout, LanVoiceMemo.MAX_LENGTH_MS);
+    }
+
+    /** 设语音按钮的 layout_weight / marginEnd，切换“独占整行”与“并排”两种形态 */
+    private void setVoiceWeight(float weight, int marginEndDp) {
+        if (btnVoice == null) return;
+        ViewGroup.LayoutParams lp = btnVoice.getLayoutParams();
+        if (!(lp instanceof LinearLayout.LayoutParams)) return;
+        LinearLayout.LayoutParams llp = (LinearLayout.LayoutParams) lp;
+        llp.width = weight > 0 ? 0 : LinearLayout.LayoutParams.WRAP_CONTENT;
+        llp.weight = weight;
+        llp.setMarginEnd((int) (marginEndDp * getContext().getResources().getDisplayMetrics().density));
+        btnVoice.setLayoutParams(llp);
+    }
+
+    /** 录音中按钮文字：⏹ m:ss，秒数随录音实时递增 */
+    private void updateRecordTickerLabel() {
+        if (btnVoice == null) return;
+        int sec = (int) ((System.currentTimeMillis() - mRecordStartMs) / 1000);
+        btnVoice.setText(voiceLabel(sec, false).replace("▶", "⏹"));
+    }
+
+    private void cancelVoiceTicker() {
+        if (mVoiceTicker != null) {
+            mVoiceHandler.removeCallbacks(mVoiceTicker);
+            mVoiceTicker = null;
+        }
+    }
+
+    /** 结束录音 → base64 → 上线；短于 0.7 秒按误触丢弃 */
+    private void finishVoiceRecord() {
+        cancelVoiceTimeout();
+        cancelVoiceTicker();
+        byte[] data = mVoice.finish();
+        restoreVoiceButton();
+        if (data == null) {
+            Toast.makeText(getContext(), R.string.lan_msg_record_too_short, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final String base64 = LanVoiceMemo.toBase64(data);
+        if (base64 == null || base64.length() > 256 * 1024) {
+            Toast.makeText(getContext(), R.string.lan_msg_record_too_large, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final Peer target = mTarget;
+        if (target == null) {
+            Toast.makeText(getContext(), R.string.lan_msg_no_peer, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        // 用自己的真实录音时长（m4a 容器头部让按字节估算偏大）；回退时才按字节估
+        long recordMs = mVoice.getRecordDurationMs();
+        int seconds = recordMs > 0 ? (int) Math.round(recordMs / 1000.0)
+                : (int) Math.round(LanVoiceMemo.durationSeconds(data));
+        // 本地先画语音气泡（▶ + 时长），id 由随后的 MSA 事件绑定；本地这条也能点播
+        View row = appendVoice(data, seconds, null, KIND_SELF, null,
+                getContext().getString(R.string.lan_msg_sending));
+        if (row != null) {
+            mPendingVoiceRows.add(row);
+        }
+        int ret = NetworkWrapper.sendLanAudio(target.ip, target.port, base64);
+        if (ret < 0) {
+            View failed = mPendingVoiceRows.poll();
+            if (failed != null) {
+                updateBubbleStatus(failed,
+                        getContext().getString(R.string.lan_msg_undelivered), true);
+            }
+            Toast.makeText(getContext(), R.string.lan_msg_record_failed, Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void cancelVoiceTimeout() {
+        if (mVoiceTimeout != null) {
+            mVoiceHandler.removeCallbacks(mVoiceTimeout);
+            mVoiceTimeout = null;
+        }
+    }
+
+    private void restoreVoiceButton() {
+        if (etMsg != null) etMsg.setVisibility(View.VISIBLE);
+        if (btnImage != null) btnImage.setVisibility(View.VISIBLE);
+        if (btnSend != null) btnSend.setVisibility(View.VISIBLE);
+        if (btnVoice != null) {
+            setVoiceWeight(0, 4);
+            btnVoice.setText(R.string.lan_msg_record);
+            btnVoice.setTextColor(resolveColor(R.color.lan_text));
+        }
+        updateSendEnabled();
+    }
+
+    /** 收到或发出一条语音气泡：data 为解码后的 m4a，seconds 为展示时长 */
+    private View appendVoice(byte[] data, int seconds, String sender, int kind,
+                             String tagId, String status) {
+        return appendRow(null, null, sender, null, kind, tagId, status, data, seconds);
+    }
+
+    /**
+     * 收到语音：先按字节估算建出气泡（秒数不会太离谱），再在后台用 MediaPlayer
+     * 读 m4a 的真实时长并回到主线程更新标签。线上不传时长，这是唯一能拿准的办法。
+     */
+    private void appendVoiceWithProbe(byte[] audio, String sender) {
+        int estimate = (int) Math.round(LanVoiceMemo.durationSeconds(audio));
+        final View row = appendVoice(audio, estimate, sender, KIND_PEER, null, null);
+        if (row == null) return;
+        new Thread(() -> {
+            final long realMs = LanVoiceMemo.probeDurationMs(getContext(), audio);
+            if (realMs <= 0) return;   // 探测失败就保留估算值
+            final int realSec = Math.max(1, (int) Math.round(realMs / 1000.0));
+            mVoiceHandler.post(() -> updateVoiceDuration(row, realSec));
+        }, "lan-voice-probe").start();
+    }
+
+    /** 把某条语音气泡的时长标签改成真实秒数（保留 ▶/⏸ 状态） */
+    private void updateVoiceDuration(View row, int seconds) {
+        TextView voice = row.findViewById(R.id.bubble_voice);
+        if (voice == null) return;
+        boolean playing = mVoice.isPlaying() && mVoice.getPlayingTag() == row;
+        voice.setTag(R.id.bubble_voice, seconds);
+        voice.setText(voiceLabel(seconds, playing));
+    }
 
     private void openImagePicker() {
         // 拿不到 Activity 或已经收摊了就别发起跳转，回来也没人接
@@ -994,6 +1210,18 @@ public class LanMsgDialog extends Dialog {
                     ensurePeer(p[1], p[2]);
                 }
                 break;
+            case "MRA":
+                // p = [MRA, peerIp, device, base64(AAC m4a)]
+                if (p.length >= 4) {
+                    byte[] audio = LanVoiceMemo.fromBase64(p[3]);
+                    if (audio != null && audio.length > 0) {
+                        appendVoiceWithProbe(audio, p[2]);
+                    } else {
+                        appendChat(p[2] + " 发来一条语音（解码失败）", KIND_ERROR);
+                    }
+                    ensurePeer(p[1], p[2]);
+                }
+                break;
             case "MRT":
                 // p = [MRT, peerIp, device, text]
                 if (p.length >= 4) {
@@ -1018,6 +1246,15 @@ public class LanMsgDialog extends Dialog {
                 // p = [MSI, ip, id]：图片本体不随事件走，把 id 绑到最早那条没绑上的图片行上
                 if (p.length >= 3) {
                     View row = mPendingImageRows.poll();
+                    if (row != null) {
+                        row.setTag(p[2]);
+                    }
+                }
+                break;
+            case "MSA":
+                // p = [MSA, ip, id]：语音本体不随事件走，把 id 绑到最早那条没绑上的语音行上
+                if (p.length >= 3) {
+                    View row = mPendingVoiceRows.poll();
                     if (row != null) {
                         row.setTag(p[2]);
                     }
@@ -1102,18 +1339,26 @@ public class LanMsgDialog extends Dialog {
      */
     private View appendRow(String line, Bitmap image, String sender,
                            int kind, String tagId, String status) {
-        return appendRow(line, image, sender, image, kind, tagId, status);
+        return appendRow(line, image, sender, image, kind, tagId, status, null, 0);
     }
 
     private View appendRow(String line, Bitmap image, String sender, Bitmap preview,
                            int kind, String tagId, String status) {
+        return appendRow(line, image, sender, preview, kind, tagId, status, null, 0);
+    }
+
+    /** 核心追加实现：voiceData 非 null 时这条是语音，正文让位给播放按钮 */
+    private View appendRow(String line, Bitmap image, String sender, Bitmap preview,
+                           int kind, String tagId, String status,
+                           byte[] voiceData, int voiceSeconds) {
         if (llChat == null) return null;
-        if ((line == null || line.isEmpty()) && image == null) return null;
+        if ((line == null || line.isEmpty()) && image == null && voiceData == null) return null;
         maybeInsertDaySeparator();
         View row = LayoutInflater.from(getContext())
                 .inflate(R.layout.item_lan_bubble, llChat, false);
         TextView bubble = row.findViewById(R.id.bubble_text);
         ImageView photo = row.findViewById(R.id.bubble_image);
+        TextView voice = row.findViewById(R.id.bubble_voice);
         TextView time = row.findViewById(R.id.bubble_time);
         TextView name = row.findViewById(R.id.bubble_name);
 
@@ -1132,6 +1377,30 @@ public class LanMsgDialog extends Dialog {
             if (bubble != null) {
                 bubble.setVisibility(View.GONE);
             }
+        }
+        if (voiceData != null && voice != null) {
+            voice.setTag(R.id.bubble_voice, voiceSeconds);
+            voice.setText(voiceLabel(voiceSeconds, false));
+            voice.setVisibility(View.VISIBLE);
+            voice.setBackgroundResource(kind == KIND_SELF
+                    ? R.drawable.bg_lan_bubble_self : R.drawable.bg_lan_bubble_peer);
+            if (bubble != null) bubble.setVisibility(View.GONE);
+            final byte[] audio = voiceData;
+            voice.setOnClickListener(v -> {
+                if (mVoice.isPlaying() && mVoice.getPlayingTag() == row) {
+                    mVoice.stopPlay();
+                    voice.setText(voiceLabel(voiceSeconds, false));
+                } else {
+                    mVoice.stopPlay();
+                    resetPlayingVoiceLabel();
+                    boolean ok = mVoice.play(getContext(), audio, row,
+                            () -> voice.setText(voiceLabel(voiceSeconds, false)));
+                    if (ok) {
+                        voice.setText(voiceLabel(voiceSeconds, true));
+                        mVoice.setPlayingTag(row);
+                    }
+                }
+            });
         }
         if (bubble != null) {
             bubble.setText(line);
@@ -1178,6 +1447,7 @@ public class LanMsgDialog extends Dialog {
         // 图片行正文 TextView 是 GONE，图片自己也得跟着摆过去，否则发出去的图留在左边
         applyLayoutGravity(bubble, gravity);
         applyLayoutGravity(photo, gravity);
+        applyLayoutGravity(voice, gravity);
         applyLayoutGravity(time, gravity);
 
         if (tvChatHint != null) {
@@ -1193,26 +1463,43 @@ public class LanMsgDialog extends Dialog {
         return row;
     }
 
-    /** 点图片气泡：按图片大小弹一个普通对话框（不超过屏幕 85%），再点一下或点外部关掉 */
+    /** 语音气泡文字：▶/⏸ + m:ss，与 Mac 端“点▶播放、⏸停止”一致 */
+    private String voiceLabel(int seconds, boolean playing) {
+        int s = Math.max(0, seconds);
+        return (playing ? "⏸ " : "▶ ") + (s / 60) + ":" + String.format(Locale.getDefault(), "%02d", s % 60);
+    }
+
+    /** 把当前正在播放的那条语音标签复位成 ▶（切歌/停止时用） */
+    private void resetPlayingVoiceLabel() {
+        Object tag = mVoice.getPlayingTag();
+        if (tag == null || !(tag instanceof View)) return;
+        View row = (View) tag;
+        TextView voice = row.findViewById(R.id.bubble_voice);
+        if (voice == null) return;
+        Object dur = voice.getTag(R.id.bubble_voice);
+        int seconds = dur instanceof Integer ? (Integer) dur : 0;
+        voice.setText(voiceLabel(seconds, false));
+    }
+
+    /**
+     * 点图片气泡：全屏预览，支持双击 / 双指缩放和拖动。
+     * 未放大时点一下或点外部关闭；放大后单击不关闭，避免平移时误触。
+     */
     private void showImagePreview(Bitmap image) {
         if (image == null || image.isRecycled()) return;
-        ImageView big = new ImageView(getContext());
-        big.setImageBitmap(image);
-        big.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        big.setAdjustViewBounds(true);
-        android.util.DisplayMetrics dm = getContext().getResources().getDisplayMetrics();
-        big.setMaxWidth((int) (dm.widthPixels * 0.85f));
-        big.setMaxHeight((int) (dm.heightPixels * 0.85f));
-        big.setBackgroundColor(Color.BLACK);
-        final Dialog preview = new Dialog(getContext());
+        final Dialog preview = new Dialog(getContext(), R.style.ImagePreviewTheme);
         preview.requestWindowFeature(Window.FEATURE_NO_TITLE);
-        big.setOnClickListener(v -> preview.dismiss());
+
+        ZoomableImageView big = new ZoomableImageView(getContext());
+        big.setImageBitmap(image);
+        // 不在 ImageView 上铺纯黑：让主题的半透明背景透出来，能隐约看到聊天界面
+        big.setTapCloser(v -> preview.dismiss());
         preview.setContentView(big);
         preview.setCanceledOnTouchOutside(true);
         Window window = preview.getWindow();
         if (window != null) {
-            window.setLayout(WindowManager.LayoutParams.WRAP_CONTENT,
-                    WindowManager.LayoutParams.WRAP_CONTENT);
+            window.setLayout(WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.MATCH_PARENT);
         }
         preview.show();
     }
@@ -1271,6 +1558,8 @@ public class LanMsgDialog extends Dialog {
         llChat.removeAllViews();
         mPendingTextRows.clear();
         mPendingImageRows.clear();
+        mPendingVoiceRows.clear();
+        mVoice.stopPlay();
         mLastChatDayKey = null;
         mLastPeerSender = null;
         if (tvChatHint != null) {
@@ -1372,6 +1661,11 @@ public class LanMsgDialog extends Dialog {
          * 真正收掉只剩两条路：用户点「停止」（toggleStart），或页面销毁
          * （SelectActivity.onDestroy 调 stopMessenger）。
          */
+        // 界面收起时停掉录音/播放，并复位按钮文案；下次 show() 时按钮可用
+        cancelVoiceTimeout();
+        cancelVoiceTicker();
+        mVoice.release();
+        restoreVoiceButton();
         super.dismiss();
     }
 }

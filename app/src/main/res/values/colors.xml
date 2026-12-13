@@ -60,6 +60,8 @@
     <color name="market_rebound">#FFC2185B</color>
 
     <color name="lan_card">#FFFFFF</color>
+    <!-- 图片预览背景：半透明黑（约 82%），能隐约看到后面的聊天界面 -->
+    <color name="lan_preview_bg">#D2000000</color>
     <color name="lan_panel">#FFF4F7F8</color>
     <color name="lan_stroke">#FFB0BEC5</color>
     <color name="lan_text">#FF212121</color>

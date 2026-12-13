@@ -91,6 +91,9 @@ public class NetworkWrapper {
     /** 图片走同一条链路，body 是 JPEG 转出来的 base64；返回 -4 表示超出上限，需要再压小一点 */
     public static native int sendLanImage(String ip, int port, String base64);
 
+    /** 语音消息走同一条链路，body 是 AAC 转出来的 base64；返回 -4 表示超出 256KB 上限 */
+    public static native int sendLanAudio(String ip, int port, String base64);
+
     public static native void refreshLanPeers();
 
     /** 设置发现用的广播端口（与收发的 KCP 端口分开，默认 39001） */

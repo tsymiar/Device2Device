@@ -57,8 +57,9 @@
              maxLines=2 时状态一长就换行，对话框高度跟着一跳一跳的 -->
         <TextView
             android:id="@+id/tv_lan_state"
-            android:layout_width="match_parent"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
+            android:layout_weight="1"
             android:ellipsize="end"
             android:maxLines="1"
             android:text="@string/lan_msg_idle"
@@ -294,7 +295,7 @@
             android:id="@+id/et_lan_msg"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginEnd="6dp"
+            android:layout_marginEnd="4dp"
             android:layout_weight="1"
             android:background="@drawable/bg_lan_field"
             android:gravity="start|center_vertical"
@@ -309,19 +310,41 @@
             android:textColorHint="@color/lan_text_dim"
             android:textSize="13sp" />
 
+        <!-- 语音消息：点按开始录音，再点结束并发送（AAC m4a，≤256KB base64）。
+             录音中文案较短（⏹ 结束并发送），避免撑爆这一行 -->
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btn_lan_voice"
+            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+            android:layout_width="wrap_content"
+            android:layout_height="40dp"
+            android:layout_marginEnd="4dp"
+            android:enabled="false"
+            android:insetLeft="0dp"
+            android:insetRight="0dp"
+            android:minWidth="0dp"
+            android:paddingStart="9dp"
+            android:paddingEnd="9dp"
+            android:text="@string/lan_msg_record"
+            android:textColor="@color/sel_lan_image_text"
+            android:textSize="12sp"
+            app:cornerRadius="20dp"
+            app:rippleColor="?attr/colorControlHighlight"
+            app:strokeColor="@color/lan_btn_stroke"
+            app:strokeWidth="1dp" />
+
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btn_lan_image"
             style="@style/Widget.MaterialComponents.Button.OutlinedButton"
             android:layout_width="wrap_content"
             android:layout_height="40dp"
-            android:layout_marginEnd="6dp"
+            android:layout_marginEnd="4dp"
             android:enabled="false"
             android:insetLeft="0dp"
             android:insetRight="0dp"
             android:minWidth="0dp"
-            android:paddingStart="12dp"
-            android:paddingEnd="12dp"
-            android:text="@string/lan_msg_pick_image"
+            android:paddingStart="9dp"
+            android:paddingEnd="9dp"
+            android:text="@string/lan_msg_pick_image_short"
             android:textColor="@color/sel_lan_image_text"
             android:textSize="12sp"
             app:cornerRadius="20dp"

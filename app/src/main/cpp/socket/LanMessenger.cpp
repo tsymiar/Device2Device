@@ -708,9 +708,11 @@ void LanMessenger::onMessageComplete(char type, unsigned long long id, const std
      */
     queueAck(fromIp, fromPort, id);
     if (fresh) {
-        const char* event = (type == 'I') ? "MRI" : "MRT";
+        const char* event = (type == 'I') ? "MRI"
+                          : (type == 'V') ? "MRA" : "MRT";
         pushEvent(LAN_MESSAGE, std::string(event) + "|" + fromIp + "|" + name + "|" + body);
-        LOGI("LAN recv %s from %s (%s), %zu bytes\n", (type == 'I') ? "image" : "text",
+        LOGI("LAN recv %s from %s (%s), %zu bytes\n",
+             (type == 'I') ? "image" : (type == 'V') ? "audio" : "text",
              fromIp.c_str(), name.c_str(), body.size());
     }
 }
@@ -832,6 +834,23 @@ int LanMessenger::sendImage(const std::string& ip, int port, const std::string& 
     return 0;
 }
 
+int LanMessenger::sendAudio(const std::string& ip, int port, const std::string& base64)
+{
+    if (ip.empty() || port <= 0 || base64.empty()) {
+        return -1;
+    }
+    if ((int)base64.size() > LAN_MAX_IMAGE_CHARS) {
+        return -4;
+    }
+    if (!isBase64(base64)) {
+        return -3;
+    }
+    unsigned long long id = enqueue('V', ip, port, base64);
+    // Native emits MSA|ip|id so Java can bind the bubble; delivery events follow by id.
+    pushEvent(LAN_MESSAGE, "MSA|" + ip + "|" + std::to_string(id));
+    return 0;
+}
+
 bool LanMessenger::markSeenLocked(const std::string& sender, unsigned long long id)
 {
     std::string key = sender + ":" + std::to_string(id);
@@ -875,8 +894,8 @@ bool LanMessenger::sendOnceById(unsigned long long id)
     it->second.inFlight = false;
     if (ok) {
         it->second.waitingAck = true;
-        long long timeout = (snapshot.type == 'I') ? LAN_IMAGE_ACK_TIMEOUT_MS
-                                                   : LAN_ACK_TIMEOUT_MS;
+        long long timeout = (snapshot.type == 'I' || snapshot.type == 'V')
+                            ? LAN_IMAGE_ACK_TIMEOUT_MS : LAN_ACK_TIMEOUT_MS;
         it->second.dueMs = now + timeout;
     } else {
         it->second.waitingAck = false;

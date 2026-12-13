@@ -11,20 +11,6 @@
         <item>Video (MediaCodec)</item>
         <item>Disconnect</item>
     </string-array>
-    <string-array name="types_gpu">
-        <item>None</item>
-        <item>GPU-OpenGL</item>
-        <item>GPU-Surface</item>
-        <item>Video (MediaCodec)</item>
-        <item>Disconnect</item>
-    </string-array>
-    <string-array name="types_cpu">
-        <item>None</item>
-        <item>CPU-image</item>
-        <item>CPU-video</item>
-        <item>Video (MediaCodec)</item>
-        <item>Disconnect</item>
-    </string-array>
 
     <string name="texture">📺 Texture</string>
     <string name="wave">〰️ Wave</string>
@@ -298,9 +284,17 @@
     <string name="lan_msg_delivered">已送达</string>
     <string name="lan_msg_undelivered">未送达</string>
     <string name="lan_msg_pick_image">选择图片</string>
+    <string name="lan_msg_pick_image_short">图片</string>
     <string name="lan_msg_encoding">正在处理图片…</string>
     <string name="lan_msg_image_failed">图片读取失败</string>
     <string name="lan_msg_image_too_large">图片压缩后仍超出上限，未发送</string>
+    <string name="lan_msg_record">语音</string>
+    <string name="lan_msg_recording">⏹ 结束并发送</string>
+    <string name="lan_msg_record_discard">丢弃</string>
+    <string name="lan_msg_record_too_short">录音太短，未发送</string>
+    <string name="lan_msg_record_too_large">录音超出上限，未发送</string>
+    <string name="lan_msg_record_failed">录音失败，请检查麦克风权限</string>
+    <string name="lan_msg_voice_hint">点按播放语音</string>
     <string name="lan_notify_channel">局域网消息</string>
     <string name="lan_notify_image">[图片]</string>
 

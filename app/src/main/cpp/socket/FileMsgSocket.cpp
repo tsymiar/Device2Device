@@ -41,6 +41,35 @@ static inline void fillHeader(FileHeader& h, uint16_t cmd) {
     h.cmd = cmd;
 }
 
+// --- 每分片 CRC32 完整性校验 ---
+// 头字段 crc32；0 = 无校验（旧版本对端恒 0），收发双方按 0 跳过。
+// 增量 CRC32（IEEE，反射多项式 0xEDB88320），state=0 表示起始，与 zlib crc32 语义一致。
+// 与 Mac/Transfer 的 TransferEngine.cpp 逐位对齐，两端算出的校验值必须相同。
+static uint32_t crc32Update(uint32_t state, const char* data, size_t len)
+{
+    static const struct CrcTable {
+        uint32_t v[256];
+        CrcTable() {
+            for (uint32_t i = 0; i < 256; ++i) {
+                uint32_t c = i;
+                for (int k = 0; k < 8; ++k) {
+                    c = (c & 1) ? (0xEDB88320u ^ (c >> 1)) : (c >> 1);
+                }
+                v[i] = c;
+            }
+        }
+    } table;
+
+    uint32_t c = state ^ 0xFFFFFFFFu;
+    for (size_t i = 0; i < len; ++i) {
+        c = table.v[(c ^ static_cast<uint8_t>(data[i])) & 0xFFu] ^ (c >> 8);
+    }
+    return c ^ 0xFFFFFFFFu;
+}
+
+static void setChunkCrc(FileHeader& h, uint32_t crc) { h.crc32 = crc; }
+static uint32_t getChunkCrc(const FileHeader& h) { return h.crc32; }
+
 // --- 字节序转换 ---
 // 协议头统一按大端(网络字节序)传输，否则两端字节序不同的设备之间根本解不开。
 static uint64_t hton64(uint64_t v)
@@ -59,6 +88,7 @@ static void headerToNet(FileHeader& h)
     h.chunkCount   = htonl(h.chunkCount);
     h.currentChunk = htonl(h.currentChunk);
     h.transSize    = hton64(h.transSize);
+    h.crc32        = htonl(h.crc32);
 }
 
 /// 转换是对称的，网络序 -> 主机序复用同一个函数。
@@ -1500,6 +1530,26 @@ void FileMsgSocket::clientHandler(int sock, const std::string& clientIp, unsigne
                     session->active.store(false);
                     break;
                 }
+                // CRC 不符：中止并删半截文件，不让坏数据标成"传输完成"
+                uint32_t expectCrc = getChunkCrc(header);
+                if (expectCrc != 0) {
+                    uint32_t actualCrc = crc32Update(0, session->chunkBuf.data(), (size_t)r);
+                    if (actualCrc != expectCrc) {
+                        LOGE("%s chunk %u/%u CRC mismatch (expect=%08x actual=%08x) — aborting",
+                            statusPrefix.c_str(), header.currentChunk, header.chunkCount,
+                            expectCrc, actualCrc);
+                        if (session->recvFile.is_open()) session->recvFile.close();
+                        if (!session->currentFilePath.empty()) remove(session->currentFilePath.c_str());
+                        session->currentFilePath.clear();
+                        if (m_progressCallback) {
+                            m_progressCallback(session->transSize, header.fileSize,
+                                statusPrefix + "Data corrupted (CRC mismatch)",
+                                FILE_EVT_TRANSFER_CANCELLED);
+                        }
+                        session->active.store(false);
+                        break;
+                    }
+                }
                 session->transSize += r;
 
                 // 每增加 1% 打一次日志，避免逐分片刷屏
@@ -1739,6 +1789,10 @@ int FileMsgSocket::sendSliceData(int sock, const std::string& filePath, uint64_t
                 break;
             }
         }
+
+        // 每片携带 CRC32；接收端落盘前校验（0 = 无数据，跳过校验）
+        setChunkCrc(header, bytesRead > 0
+            ? crc32Update(0, buffer.data(), static_cast<size_t>(bytesRead)) : 0);
 
         // 头与数据须在同一临界区发出：否则并发命令插到中间会让对端把命令头当文件数据读入
         FileHeader netHeader = header;
@@ -2057,6 +2111,22 @@ int FileMsgSocket::receivePullData(int sock, const std::string& fileName, uint64
             LOGE("receivePullData: file write failed (disk full?) — aborting");
             out.close();
             return -7;
+        }
+        // CRC 不符：删半截文件并报错
+        uint32_t expectCrc = getChunkCrc(header);
+        if (expectCrc != 0) {
+            uint32_t actualCrc = crc32Update(0, buf.data(), (size_t)r);
+            if (actualCrc != expectCrc) {
+                LOGE("receivePullData: chunk %u/%u CRC mismatch (expect=%08x actual=%08x)",
+                    header.currentChunk, header.chunkCount, expectCrc, actualCrc);
+                out.close();
+                remove(filePath.c_str());
+                if (m_progressCallback) {
+                    m_progressCallback(received, fileSize,
+                        "Data corrupted (CRC mismatch)", FILE_EVT_TRANSFER_CANCELLED);
+                }
+                return -10;
+            }
         }
         received += r;
         m_transferCurrent.store(received);

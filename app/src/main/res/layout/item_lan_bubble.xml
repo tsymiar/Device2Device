@@ -54,6 +54,26 @@
         android:visibility="gone"
         tools:ignore="ContentDescription" />
 
+    <!-- 语音消息用它顶替 bubble_text：▶ 播放 / ⏸ 停止，文字带时长 -->
+    <TextView
+        android:id="@+id/bubble_voice"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="start"
+        android:background="@drawable/bg_lan_bubble_peer"
+        android:drawablePadding="6dp"
+        android:gravity="center_vertical"
+        android:maxWidth="@dimen/lan_bubble_max_width"
+        android:minHeight="40dp"
+        android:paddingStart="12dp"
+        android:paddingTop="8dp"
+        android:paddingEnd="12dp"
+        android:paddingBottom="8dp"
+        android:textColor="@color/lan_text"
+        android:textSize="13sp"
+        android:visibility="gone"
+        tools:text="▶ 0:03" />
+
     <TextView
         android:id="@+id/bubble_time"
         android:layout_width="wrap_content"

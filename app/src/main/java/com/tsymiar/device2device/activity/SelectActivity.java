@@ -1286,6 +1286,13 @@ public class SelectActivity extends AppCompatActivity implements EventHandle,
     public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions,
                                            @NonNull int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        // LAN 聊天语音录音权限：转交给对话框处理（它借用本 Activity 发起请求）
+        if (requestCode == LanMsgDialog.LAN_RECORD_REQUEST) {
+            if (mLanMsgDialog != null) {
+                mLanMsgDialog.onRecordPermissionResult(requestCode, grantResults);
+            }
+            return;
+        }
         if (requestCode != RequestBluetooth) return;
         boolean granted = grantResults.length > 0;
         for (int result : grantResults) {
