@@ -954,7 +954,7 @@ public class FileMsgDialog extends DialogFragment {
                     .setText(ctx.getString(R.string.file_msg_peer_port_label, port));
             TextView state = row.findViewById(R.id.tv_peer_state);
             boolean connectedHere = isConnected && ip.equals(currentIp) && port.equals(currentPort);
-            state.setText(connectedHere ? R.string.file_msg_peer_connected : R.string.file_msg_peer_connect);
+            state.setText(connectedHere ? R.string.common_connected : R.string.file_msg_peer_connect);
             state.setTextColor(ContextCompat.getColor(ctx,
                     connectedHere ? R.color.ui_ok : R.color.ui_accent));
             LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) row.getLayoutParams();
@@ -1039,7 +1039,7 @@ public class FileMsgDialog extends DialogFragment {
         } else {
             active = isBusy || isConnected;
             if (isBusy) res = R.string.file_msg_state_busy;
-            else if (isConnected) res = R.string.file_msg_peer_connected;
+            else if (isConnected) res = R.string.common_connected;
             else res = R.string.file_msg_state_idle;
         }
         if (vDot != null) vDot.setActivated(active);

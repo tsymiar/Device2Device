@@ -1,6 +1,8 @@
 package com.tsymiar.device2device.activity;
 
 import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Color;
@@ -18,6 +20,7 @@ import android.text.style.BackgroundColorSpan;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.StyleSpan;
 import android.text.style.UnderlineSpan;
+import android.text.method.PasswordTransformationMethod;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -55,7 +58,9 @@ import org.json.JSONException;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /** SSH 客户端：持久交互 shell + 流式输出、命令历史与联想；网络操作在后台线程。 */
 public class SshClientActivity extends AppCompatActivity {
@@ -70,6 +75,8 @@ public class SshClientActivity extends AppCompatActivity {
     private EditText mPort;
     private EditText mUser;
     private EditText mPass;
+    private TextView mPassToggle;
+    private boolean mPassVisible;
     private Button mConnectBtn;
     private TextView mOutput;
     private ScrollView mScroll;
@@ -118,6 +125,12 @@ public class SshClientActivity extends AppCompatActivity {
     private boolean mRestorePosConverted;
     private float mRestoreDownRawX, mRestoreDownRawY;
     private int mRestoreStartLeft, mRestoreStartTop;
+    /** 终端区长按复制：长按期间标记，抬手时不再触发点击聚焦 */
+    private boolean mTerminalLongPressed;
+    private final Runnable mLongPressCopy = () -> {
+        mTerminalLongPressed = true;
+        showCopyDialog();
+    };
 
     private final SshClientCore mCore = SshClientHolder.get().core();
     private boolean mConnecting = false;
@@ -126,6 +139,7 @@ public class SshClientActivity extends AppCompatActivity {
     private boolean mConnExpanded = true;
     /** 从会话列表进入时非空；临时连接为 null */
     private SshConnection mConn;
+    private boolean mPendingSwitchConnect;
 
     private List<String> mHistory = new ArrayList<>();
     /** 从远端 shell 静默拉取的命令表，用于本地联想（不写入终端输出） */
@@ -134,6 +148,12 @@ public class SshClientActivity extends AppCompatActivity {
     private final List<String> mSuggestions = new ArrayList<>();
     private ArrayAdapter<String> mSuggestAdapter;
     private int mHistoryPos = -1;
+    /** 实时终端的本地行镜像：仅用于前缀联想，不参与回显 */
+    private final StringBuilder mLiveLine = new StringBuilder();
+    /** 方向键/历史/Tab 等改变远端行后，本地前缀不再可靠，等回车后重新同步 */
+    private boolean mLiveLineTracked = true;
+    private View mSuggestionBar;
+    private LinearLayout mSuggestionList;
 
     private AnsiRenderer mAnsi;
     private int mFontSize = 12;
@@ -155,9 +175,20 @@ public class SshClientActivity extends AppCompatActivity {
         mPort = findViewById(R.id.et_port);
         mUser = findViewById(R.id.et_user);
         mPass = findViewById(R.id.et_pass);
+        mPassToggle = findViewById(R.id.btn_pass_toggle);
+        mPassToggle.setOnClickListener(v -> {
+            mPassVisible = !mPassVisible;
+            mPass.setTransformationMethod(mPassVisible
+                    ? null : PasswordTransformationMethod.getInstance());
+            mPass.setSelection(mPass.getText().length());
+            mPassToggle.setText(mPassVisible
+                    ? R.string.ssh_password_hide : R.string.ssh_password_show);
+        });
         mConnectBtn = findViewById(R.id.btn_connect);
         mOutput = findViewById(R.id.tv_output);
         mScroll = findViewById(R.id.sv_output);
+        mSuggestionBar = findViewById(R.id.hs_suggestions);
+        mSuggestionList = findViewById(R.id.ll_suggestions);
         mConnStatus = findViewById(R.id.tv_ssh_conn_status);
         mCmd = findViewById(R.id.et_cmd);
         mConnToggle = findViewById(R.id.conn_toggle);
@@ -206,6 +237,23 @@ public class SshClientActivity extends AppCompatActivity {
         } else {
             loadConnection();
         }
+        // 切换会话：断开旧连接并清空旧输出
+        String activeId = SshClientHolder.get().getSessionId();
+        boolean wasConnected = mCore.isConnected() || mCore.isConnecting();
+        boolean switchToSaved = wasConnected && connId != null && !connId.equals(activeId);
+        boolean switchToTemp = wasConnected && connId == null && !TextUtils.isEmpty(activeId);
+        if (switchToSaved || switchToTemp) {
+            mCore.disconnect();
+            SshClientHolder.get().clearOutput();
+            SshClientHolder.get().setSession(null, null);
+            SshClientService.stop(getApplicationContext());
+            mOutput.setText("");
+            mAnsi.resetCursor();
+            mPendingSwitchConnect = switchToSaved && mConn != null;
+            if (mPendingSwitchConnect) {
+                appendOutput("→ 已切换到会话 " + mConn.label() + "，正在连接…\n");
+            }
+        }
         // 进入客户端先展开连接配置，方便查看/修改连接信息；连接成功后自动收起
         setConnExpanded(true);
         updateConnStatus();
@@ -240,30 +288,43 @@ public class SshClientActivity extends AppCompatActivity {
         }
 
         mHistory = loadHistory();
+        rebuildSuggestions();
         // 实时终端：输入框只捕获键盘，字符/控制键立即透传给服务端，本地不再行编辑
         mCmd.setInputSink(new TerminalInputEditText.InputSink() {
             @Override
             public void onText(String text) {
+                trackLiveInput(text);
                 sendLive(text);
             }
 
             @Override
             public void onBackspace() {
+                if (mLiveLineTracked && mLiveLine.length() > 0) {
+                    deleteLastCodePoint(mLiveLine);
+                    refreshLiveSuggestions();
+                }
                 sendLiveBytes(new byte[]{0x7f});
             }
 
             @Override
             public void onDeleteForward() {
+                invalidateLiveLine();
                 sendLive("\u001b[3~");
             }
 
             @Override
             public void onEnter() {
+                String cmd = mLiveLine.toString().trim();
+                mLiveLine.setLength(0);
+                mLiveLineTracked = true;
+                hideLiveSuggestions();
+                recordLiveCommand(cmd);
                 sendLive("\r");
             }
 
             @Override
             public void onControl(String sequence) {
+                invalidateLiveLine();
                 sendLive(sequence);
             }
         });
@@ -321,11 +382,26 @@ public class SshClientActivity extends AppCompatActivity {
             }
         });
         // 实时终端：编辑键全部作为控制序列发给服务端 shell，由它做补全/历史/光标移动
-        mKeyCtrlC.setOnClickListener(v -> sendLiveBytes(new byte[]{0x03}));
-        mKeyTab.setOnClickListener(v -> sendLive("\t"));
-        mKeyEsc.setOnClickListener(v -> sendLive("\u001b"));
-        mKeyHome.setOnClickListener(v -> sendLive("\u001b[H"));
-        mKeyEnd.setOnClickListener(v -> sendLive("\u001b[F"));
+        mKeyCtrlC.setOnClickListener(v -> {
+            resetLiveInputState();
+            sendLiveBytes(new byte[]{0x03});
+        });
+        mKeyTab.setOnClickListener(v -> {
+            invalidateLiveLine();
+            sendLive("\t");
+        });
+        mKeyEsc.setOnClickListener(v -> {
+            invalidateLiveLine();
+            sendLive("\u001b");
+        });
+        mKeyHome.setOnClickListener(v -> {
+            invalidateLiveLine();
+            sendLive("\u001b[H");
+        });
+        mKeyEnd.setOnClickListener(v -> {
+            invalidateLiveLine();
+            sendLive("\u001b[F");
+        });
         attachRepeat(mKeyUp, () -> sendArrow('A'));
         attachRepeat(mKeyDown, () -> sendArrow('B'));
         attachRepeat(mKeyLeft, () -> sendArrow('D'));
@@ -338,6 +414,7 @@ public class SshClientActivity extends AppCompatActivity {
             Toast.makeText(this, getString(R.string.ssh_theme_prefix, THEMES[mThemeIndex].name), Toast.LENGTH_SHORT).show();
         });
         mKeyClear.setOnClickListener(v -> clearHistory());
+        findViewById(R.id.key_copy).setOnClickListener(v -> showCopyDialog());
         // 键盘按钮：已显示则收起，未显示则聚焦终端输入并弹出
         mKeyKeyboard.setOnClickListener(v -> {
             if (isKeyboardVisible()) {
@@ -361,22 +438,40 @@ public class SshClientActivity extends AppCompatActivity {
         // 输出刷新后的跟随滚动放到绘制前执行，确保 TextView 已完成 layout
         mScroll.getViewTreeObserver().addOnPreDrawListener(mFollowScrollPreDraw);
 
-        // ScrollView 会消费 click，用 ACTION_UP 位移判断「点击」
+        // ScrollView 会消费 click，用 ACTION_UP 位移判断「点击」；长按输出区域打开复制
         mScroll.setOnTouchListener((v, event) -> {
-            switch (event.getAction()) {
+            switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     mTerminalDownX = event.getX();
                     mTerminalDownY = event.getY();
+                    mTerminalLongPressed = false;
+                    mRepeatHandler.removeCallbacks(mLongPressCopy);
+                    mRepeatHandler.postDelayed(mLongPressCopy, 500);
+                    break;
+                case MotionEvent.ACTION_POINTER_DOWN:
+                    mRepeatHandler.removeCallbacks(mLongPressCopy);
+                    break;
+                case MotionEvent.ACTION_MOVE:
+                    if (Math.abs(event.getX() - mTerminalDownX) > 12
+                            || Math.abs(event.getY() - mTerminalDownY) > 12) {
+                        mRepeatHandler.removeCallbacks(mLongPressCopy);
+                    }
                     break;
                 case MotionEvent.ACTION_UP:
+                    mRepeatHandler.removeCallbacks(mLongPressCopy);
                     float dx = Math.abs(event.getX() - mTerminalDownX);
                     float dy = Math.abs(event.getY() - mTerminalDownY);
-                    if (dx < 12 && dy < 12) {
+                    if (!mTerminalLongPressed && dx < 12 && dy < 12) {
                         if (mConnExpanded) {
                             setConnExpanded(false);
                         }
                         focusTerminalInput();
                     }
+                    mTerminalLongPressed = false;
+                    break;
+                case MotionEvent.ACTION_CANCEL:
+                    mRepeatHandler.removeCallbacks(mLongPressCopy);
+                    mTerminalLongPressed = false;
                     break;
                 default:
                     break;
@@ -446,6 +541,15 @@ public class SshClientActivity extends AppCompatActivity {
             // 跟随视图：全屏程序滚顶部、普通输出滚底部
             scheduleScrollBottom();
         });
+
+        if (mPendingSwitchConnect) {
+            mPendingSwitchConnect = false;
+            mConnectBtn.post(() -> {
+                if (!isFinishing() && !isDestroyed()) {
+                    connect();
+                }
+            });
+        }
     }
 
     @Override
@@ -488,6 +592,9 @@ public class SshClientActivity extends AppCompatActivity {
         }
         mFontSizeFloat = mCompactFontActive ? mCompactFontSize : mFontSize;
         applyFontSize();
+        if (fullScreen) {
+            hideLiveSuggestions();
+        }
         hideKeyboard(); // 全屏程序需要完整屏幕高度，收起软键盘
         scheduleScrollBottom();
         syncTerminalSize();
@@ -638,8 +745,12 @@ public class SshClientActivity extends AppCompatActivity {
                     setConnExpanded(false); // 连接成功：收起配置，把空间让给终端
                     hideKeyboard();
                     updateConnStatus();
-                    // 起前台服务：状态栏常驻，下拉点击回到本会话
-                    String title = user + "@" + host + ":" + port;
+                    String endpoint = user + "@" + host + ":" + port;
+                    String title = endpoint;
+                    if (mConn != null && !TextUtils.isEmpty(mConn.name)
+                            && !mConn.name.trim().isEmpty()) {
+                        title = mConn.name.trim() + " · " + endpoint;
+                    }
                     SshClientHolder.get().setSession(mConn == null ? null : mConn.id, title);
                     SshClientService.start(getApplicationContext(), title);
                     loadRemoteCompletions();
@@ -675,6 +786,7 @@ public class SshClientActivity extends AppCompatActivity {
         setInputsEnabled(true);
         setConnExpanded(true); // 断开后重新展开配置，便于重连
         updateConnStatus();
+        SshClientHolder.get().setSession(null, null);
         SshClientService.stop(getApplicationContext());
         appendOutput("— 连接已断开（" + reason + "）—\n");
     }
@@ -700,6 +812,7 @@ public class SshClientActivity extends AppCompatActivity {
     private void disconnect() {
         new Thread(() -> {
             mCore.disconnect();
+            SshClientHolder.get().setSession(null, null);
             SshClientService.stop(getApplicationContext());
             runOnUiThread(() -> {
                 mConnectBtn.setText(R.string.ssh_connect);
@@ -720,10 +833,14 @@ public class SshClientActivity extends AppCompatActivity {
         }
         mCmd.setEnabled(connected);
         setInputsEnabled(!connected);
+        if (!connected) {
+            resetLiveInputState();
+        }
     }
 
     /** 全屏程序用 SS3（ESC O x），普通 shell 用 CSI（ESC [ x）发方向键 */
     private void sendArrow(final char dir) {
+        invalidateLiveLine();
         if (mAnsi.isFullScreenMode()) {
             sendLive("\u001bO" + dir);
         } else {
@@ -858,6 +975,168 @@ public class SshClientActivity extends AppCompatActivity {
                 return;
             }
         }
+    }
+
+    // ---------- 实时输入的命令/脚本前缀联想 ----------
+
+    /** 只记录明确像命令的输入：已收录命令、绝对/相对路径脚本；避免把密码等交互输入存入历史 */
+    private void recordLiveCommand(String cmd) {
+        if (TextUtils.isEmpty(cmd) || mAnsi.isFullScreenMode()) {
+            return;
+        }
+        int ws = cmd.length();
+        for (int i = 0; i < cmd.length(); i++) {
+            char ch = cmd.charAt(i);
+            if (ch == ' ' || ch == '\t') {
+                ws = i;
+                break;
+            }
+        }
+        String first = cmd.substring(0, ws);
+        if (first.isEmpty()) {
+            return;
+        }
+        boolean looksCommand = first.indexOf('/') >= 0 || first.startsWith(".")
+                || first.startsWith("~");
+        if (!looksCommand) {
+            for (String s : mSuggestions) {
+                if (s != null && (s.equalsIgnoreCase(first)
+                        || s.regionMatches(true, 0, first + " ", 0, first.length() + 1))) {
+                    looksCommand = true;
+                    break;
+                }
+            }
+        }
+        if (looksCommand) {
+            addHistory(cmd);
+        }
+    }
+
+    /** 同步本地行镜像：只跟踪最后一个换行之后的内容，用于显示前缀候选 */
+    private void trackLiveInput(String text) {
+        if (text == null || text.isEmpty()) {
+            return;
+        }
+        int lastNl = Math.max(text.lastIndexOf('\n'), text.lastIndexOf('\r'));
+        if (lastNl >= 0) {
+            // 含换行的粘贴/多行输入会执行命令，从最后一个换行后重新开始跟踪
+            mLiveLine.setLength(0);
+            mLiveLineTracked = true;
+            if (lastNl + 1 < text.length()) {
+                mLiveLine.append(text.substring(lastNl + 1));
+            }
+        } else if (mLiveLineTracked) {
+            mLiveLine.append(text);
+        }
+        refreshLiveSuggestions();
+    }
+
+    private static void deleteLastCodePoint(StringBuilder sb) {
+        if (sb.length() == 0) {
+            return;
+        }
+        int end = sb.length();
+        int cp = sb.codePointBefore(end);
+        sb.delete(end - Character.charCount(cp), end);
+    }
+
+    /** 方向键/历史/Tab/Ctrl-C 等改变远端行后，本地前缀不再可靠 */
+    private void invalidateLiveLine() {
+        mLiveLine.setLength(0);
+        mLiveLineTracked = false;
+        hideLiveSuggestions();
+    }
+
+    private void resetLiveInputState() {
+        mLiveLine.setLength(0);
+        mLiveLineTracked = true;
+        hideLiveSuggestions();
+    }
+
+    private void hideLiveSuggestions() {
+        if (mSuggestionBar != null) {
+            mSuggestionBar.setVisibility(View.GONE);
+        }
+        if (mSuggestionList != null) {
+            mSuggestionList.removeAllViews();
+        }
+    }
+
+    /** 按当前本地行镜像过滤远端命令/脚本/历史候选，并渲染成可点击标签 */
+    private void refreshLiveSuggestions() {
+        if (mSuggestionBar == null || mCore == null) {
+            return;
+        }
+        if (!mCore.isConnected() || !mLiveLineTracked || mAnsi.isFullScreenMode()) {
+            hideLiveSuggestions();
+            return;
+        }
+        String typed = mLiveLine.toString();
+        if (typed.isEmpty() || typed.indexOf('\n') >= 0 || typed.indexOf('\r') >= 0) {
+            hideLiveSuggestions();
+            return;
+        }
+        List<String> matches = new ArrayList<>();
+        for (String c : mSuggestions) {
+            if (c == null) {
+                continue;
+            }
+            if (c.length() > typed.length()
+                    && c.regionMatches(true, 0, typed, 0, typed.length())) {
+                if (!matches.contains(c)) {
+                    matches.add(c);
+                    if (matches.size() >= 24) {
+                        break;
+                    }
+                }
+            }
+        }
+        if (matches.isEmpty()) {
+            hideLiveSuggestions();
+            return;
+        }
+        float d = getResources().getDisplayMetrics().density;
+        mSuggestionList.removeAllViews();
+        int fg = getResources().getColor(R.color.ssh_key_text, getTheme());
+        for (final String s : matches) {
+            TextView chip = new TextView(this);
+            chip.setText(s);
+            chip.setSingleLine(true);
+            chip.setEllipsize(TextUtils.TruncateAt.END);
+            chip.setTypeface(Typeface.MONOSPACE);
+            chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+            chip.setTextColor(fg);
+            chip.setBackgroundResource(R.drawable.bg_ssh_suggestion);
+            chip.setPadding(Math.round(9 * d), Math.round(4 * d),
+                    Math.round(9 * d), Math.round(4 * d));
+            chip.setFocusable(false);
+            chip.setClickable(true);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.setMarginEnd(Math.round(4 * d));
+            chip.setLayoutParams(lp);
+            chip.setOnClickListener(v -> applyLiveSuggestion(s));
+            mSuggestionList.addView(chip);
+        }
+        mSuggestionBar.setVisibility(View.VISIBLE);
+    }
+
+    /** 点选候选：Ctrl-U 清空远端当前行后回填候选，简单命令补一个空格方便继续输入参数 */
+    private void applyLiveSuggestion(String suggestion) {
+        if (!mCore.isConnected()) {
+            return;
+        }
+        String replacement = suggestion;
+        if (!replacement.endsWith("/") && replacement.indexOf(' ') < 0
+                && replacement.indexOf('\t') < 0) {
+            replacement = replacement + " ";
+        }
+        sendLive("\u0015" + replacement);
+        mLiveLine.setLength(0);
+        mLiveLine.append(replacement);
+        mLiveLineTracked = true;
+        hideLiveSuggestions();
+        focusTerminalInput();
     }
 
     private SharedPreferences prefs() {
@@ -1066,12 +1345,18 @@ public class SshClientActivity extends AppCompatActivity {
     }
 
     private void updateConnStatus() {
-        String name = mConn == null ? getString(R.string.ssh_temp_connection) : mConn.displayName();
+        String name = mConn == null ? getString(R.string.ssh_temp_connection) : mConn.label();
         String fp = mCore.getServerFingerprint();
         String fpSuffix = TextUtils.isEmpty(fp) ? ""
                 : getString(R.string.ssh_fingerprint_suffix, fp.substring(0, Math.min(fp.length(), 24)));
+        String endpointSuffix = "";
+        if (mConn != null && !TextUtils.isEmpty(mConn.name)
+                && !mConn.name.trim().isEmpty()) {
+            endpointSuffix = " · " + mConn.displayName();
+        }
         String hint = (mCore.isConnected() && !mConnExpanded) ? "  ·  点击展开" : "";
-        mConnStatus.setText(getString(R.string.ssh_conn_status, name, fpSuffix + hint));
+        mConnStatus.setText(getString(R.string.ssh_conn_status, name,
+                endpointSuffix + fpSuffix + hint));
     }
 
     /** 静默拉取对端命令表与 bash 历史，作为输入框联想候选；不写入终端输出 */
@@ -1083,23 +1368,39 @@ public class SshClientActivity extends AppCompatActivity {
         new Thread(() -> {
             List<String> cmds = new ArrayList<>();
             List<String> hist = new ArrayList<>();
+            String raw = "";
             try {
-                String raw = mCore.execRemote("bash -lc 'compgen -c 2>/dev/null' | sort -u | head -600");
-                if (TextUtils.isEmpty(raw.trim())) {
-                    raw = mCore.execRemote("ls /bin /usr/bin /usr/local/bin 2>/dev/null | sort -u | head -600");
-                }
-                for (String line : raw.split("\\r?\\n")) {
-                    String s = line.trim();
-                    // 只剔除含空白/控制字符的异常行，允许中文与特殊字符命令
-                    if (!s.isEmpty() && s.length() <= 40 && !s.matches(".*[\\p{Cntrl}\\s].*")) {
-                        cmds.add(s);
-                    }
-                }
+                raw = mCore.execRemote("bash -lc 'compgen -c 2>/dev/null' | sort -u | head -600");
             } catch (Exception ignored) {
             }
+            if (TextUtils.isEmpty(raw.trim())) {
+                try {
+                    // 兼容没有 bash / compgen 的远程主机，并纳入 ~/.local/bin 等脚本目录
+                    raw = mCore.execRemote("for d in /bin /usr/bin /usr/local/bin "
+                            + "\"$HOME/.local/bin\" \"$HOME/bin\"; do "
+                            + "[ -d \"$d\" ] && ls -1 \"$d\"; done 2>/dev/null | sort -u | head -600");
+                } catch (Exception ignored) {
+                }
+            }
+            for (String line : raw.split("\\r?\\n")) {
+                String s = line.trim();
+                // 只剔除含空白/控制字符的异常行与 ls 目录标题
+                if (s.isEmpty() || s.endsWith(":")) {
+                    continue;
+                }
+                if (s.length() <= 40 && !s.matches(".*[\\p{Cntrl}\\s].*")) {
+                    cmds.add(s);
+                }
+            }
             try {
-                String raw = mCore.execRemote("tail -n 200 ~/.bash_history 2>/dev/null");
-                for (String line : raw.split("\\r?\\n")) {
+                String histRaw = mCore.execRemote("tail -n 200 ~/.bash_history 2>/dev/null");
+                if (TextUtils.isEmpty(histRaw.trim())) {
+                    histRaw = mCore.execRemote("tail -n 200 ~/.ash_history 2>/dev/null");
+                }
+                if (TextUtils.isEmpty(histRaw.trim())) {
+                    histRaw = mCore.execRemote("tail -n 200 ~/.sh_history 2>/dev/null");
+                }
+                for (String line : histRaw.split("\\r?\\n")) {
                     String s = line.trim();
                     if (!s.isEmpty() && s.length() <= 200) {
                         hist.add(0, s);
@@ -1127,12 +1428,14 @@ public class SshClientActivity extends AppCompatActivity {
 
     /** 联想基础候选，运行时与历史命令合并去重 */
     private static final String[] COMMON_COMMANDS = {
-            "ls", "ls -l", "ls -la", "cd ..", "pwd", "cat", "tail -f", "head",
+            "ls", "ls -l", "ls -la", "ll", "cd ..", "pwd", "cat", "tail -f", "head",
             "grep", "find", "chmod +x", "cp", "mv", "rm", "mkdir", "touch",
             "ps", "top", "df -h", "du -sh", "free -m", "uname -a", "whoami",
             "id", "date", "uptime", "clear", "history", "exit",
             "ifconfig", "ip addr", "ping", "ssh", "scp", "tar -xzvf", "unzip",
-            "vim", "nano", "sudo", "systemctl status", "docker ps"
+            "vim", "nano", "sudo", "systemctl status", "docker ps",
+            "sh", "bash", "ash", "python3", "node", "git status", "git pull",
+            "curl", "wget", "apk add", "sandbox enter", "hermes"
     };
 
     private void rebuildSuggestions() {
@@ -1158,6 +1461,9 @@ public class SshClientActivity extends AppCompatActivity {
         mSuggestAdapter = new AutoHeightAdapter(mSuggestions);
         if (mCmd != null) {
             mCmd.setAdapter(mSuggestAdapter);
+        }
+        if (mSuggestionBar != null) {
+            refreshLiveSuggestions();
         }
     }
 
@@ -1230,6 +1536,55 @@ public class SshClientActivity extends AppCompatActivity {
             mCmd.dismissDropDown();
         }
         Toast.makeText(this, R.string.ssh_cleared_history, Toast.LENGTH_SHORT).show();
+    }
+
+    /**
+     * 长按终端输出区域（或点工具栏「复制」）：基于当前网格生成静态纯文本快照，
+     * 弹窗内可长按文本选中任意片段用系统菜单复制，也可一键复制全部。
+     * 用静态快照而非直接让实时刷新的输出 TextView 可选中，避免新输出重绘把选区冲掉。
+     */
+    private void showCopyDialog() {
+        final String text = mAnsi.snapshotText();
+        if (TextUtils.isEmpty(text)) {
+            Toast.makeText(this, R.string.ssh_copy_empty, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        TerminalTheme theme = THEMES[mThemeIndex];
+        final float density = getResources().getDisplayMetrics().density;
+        int pad = Math.round(10 * density);
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextIsSelectable(true);
+        tv.setTypeface(Typeface.MONOSPACE);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        tv.setTextColor(theme.fg);
+        tv.setBackgroundColor(theme.bg);
+        tv.setPadding(pad, pad, pad, pad);
+
+        ScrollView sv = new ScrollView(this);
+        sv.setFillViewport(false);
+        sv.setBackgroundColor(theme.bg);
+        sv.addView(tv, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        int maxH = Math.max(Math.round(180 * density),
+                Math.round(getResources().getDisplayMetrics().heightPixels * 0.55f));
+        sv.setLayoutParams(new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, maxH));
+
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.ssh_copy_title)
+                .setView(sv)
+                .setPositiveButton(R.string.ssh_copy_all, (d, w) -> copyToClipboard(text))
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
+    private void copyToClipboard(String text) {
+        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm != null) {
+            cm.setPrimaryClip(ClipData.newPlainText("ssh terminal", text));
+            Toast.makeText(this, R.string.ssh_copied, Toast.LENGTH_SHORT).show();
+        }
     }
 
     /**
@@ -1356,6 +1711,9 @@ public class SshClientActivity extends AppCompatActivity {
         private int fgIdx = -1;
         private int bgIdx = -1;
         private int flags = 0;
+        /** 真彩色动态调色板：9 位色号 257..511 映射到完整 24 位 RGB */
+        private final Map<Integer, Integer> extraColorIndex = new HashMap<>();
+        private final List<Integer> extraColors = new ArrayList<>();
 
         private int defFg = 0xFF000000;
         private int defBg = 0xFFFFFFFF;
@@ -1464,6 +1822,27 @@ public class SshClientActivity extends AppCompatActivity {
                 lines.remove(0);
                 curRow--;
             }
+        }
+
+        /** 纯文本快照：每行去掉右侧补位空格、去掉尾部空行，供长按复制/选择 */
+        String snapshotText() {
+            int rows = lines.size();
+            while (rows > 0 && lines.get(rows - 1).isBlank()) {
+                rows--;
+            }
+            StringBuilder out = new StringBuilder();
+            for (int i = 0; i < rows; i++) {
+                Row r = lines.get(i);
+                int len = r.text.length();
+                while (len > 0 && r.text.charAt(len - 1) == ' ') {
+                    len--;
+                }
+                if (i > 0) {
+                    out.append('\n');
+                }
+                out.append(r.text, 0, len);
+            }
+            return out.toString();
         }
 
         void feed(String chunk) {
@@ -1908,53 +2287,157 @@ public class SshClientActivity extends AppCompatActivity {
             String[] parts = data.substring(start, end).split(";", -1);
             int k = 0;
             while (k < parts.length) {
-                int code = parts[k].isEmpty() ? 0 : parseInt(parts[k]);
-                if (code == 0) {
-                    resetStyle();
-                } else if (code == 1) {
-                    flags |= F_BOLD;
-                } else if (code == 22) {
-                    flags &= ~F_BOLD;
-                } else if (code == 3) {
-                    flags |= F_ITALIC;
-                } else if (code == 23) {
-                    flags &= ~F_ITALIC;
-                } else if (code == 4) {
-                    flags |= F_UNDERLINE;
-                } else if (code == 24) {
-                    flags &= ~F_UNDERLINE;
-                } else if (code == 7) {
-                    flags |= F_INVERSE;
-                } else if (code == 27) {
-                    flags &= ~F_INVERSE;
-                } else if (code == 39) {
-                    fgIdx = -1;
-                } else if (code == 49) {
-                    bgIdx = -1;
-                } else if (code >= 30 && code <= 37) {
-                    fgIdx = code - 30;
-                } else if (code >= 40 && code <= 47) {
-                    bgIdx = code - 40;
-                } else if (code >= 90 && code <= 97) {
-                    fgIdx = code - 90 + 8;
-                } else if (code >= 100 && code <= 107) {
-                    bgIdx = code - 100 + 8;
-                } else if (code == 38 || code == 48) {
-                    // 扩展色：38;5;n（256 色）/ 38;2;r;g;b（简化仅支持 256 色）
-                    if (k + 2 < parts.length && parseIntSafe(parts[k + 1]) == 5) {
-                        int v = parseIntSafe(parts[k + 2]);
-                        if (code == 38) {
-                            fgIdx = v;
-                        } else {
-                            bgIdx = v;
-                        }
-                        k += 2;
-                    } else {
-                        k += 3;
-                    }
+                String part = parts[k];
+                if (part.indexOf(':') >= 0) {
+                    applyColonSgr(part);
+                    k++;
+                    continue;
                 }
+                int code = part.isEmpty() ? 0 : parseIntSafe(part);
+                if (code == 38 || code == 48) {
+                    // 扩展色：38;5;n / 38;2;r;g;b，也兼容 38;5:n / 38;2:r:g:b
+                    if (k + 1 < parts.length) {
+                        String modePart = parts[k + 1];
+                        if (modePart.indexOf(':') >= 0) {
+                            applyColonSgr(code + ":" + modePart);
+                            k += 2;
+                            continue;
+                        }
+                        int mode = parseIntSafe(modePart);
+                        if (mode == 5 && k + 2 < parts.length) {
+                            setSgrPalette(code, parseIntSafe(parts[k + 2]));
+                            k += 3;
+                            continue;
+                        }
+                        if (mode == 2 && k + 4 < parts.length) {
+                            setSgrRgb(code, parseIntSafe(parts[k + 2]),
+                                    parseIntSafe(parts[k + 3]), parseIntSafe(parts[k + 4]));
+                            k += 5;
+                            continue;
+                        }
+                        // 不完整/未知扩展色：直接结束，避免把颜色分量误当普通 SGR
+                        k = parts.length;
+                        continue;
+                    }
+                    k++;
+                    continue;
+                }
+                applySimpleSgr(code);
                 k++;
             }
+        }
+
+        private void applySimpleSgr(int code) {
+            if (code == 0) {
+                resetStyle();
+            } else if (code == 1) {
+                flags |= F_BOLD;
+            } else if (code == 22) {
+                flags &= ~F_BOLD;
+            } else if (code == 3) {
+                flags |= F_ITALIC;
+            } else if (code == 23) {
+                flags &= ~F_ITALIC;
+            } else if (code == 4) {
+                flags |= F_UNDERLINE;
+            } else if (code == 24) {
+                flags &= ~F_UNDERLINE;
+            } else if (code == 7) {
+                flags |= F_INVERSE;
+            } else if (code == 27) {
+                flags &= ~F_INVERSE;
+            } else if (code == 39) {
+                fgIdx = -1;
+            } else if (code == 49) {
+                bgIdx = -1;
+            } else if (code >= 30 && code <= 37) {
+                fgIdx = code - 30;
+            } else if (code >= 40 && code <= 47) {
+                bgIdx = code - 40;
+            } else if (code >= 90 && code <= 97) {
+                fgIdx = code - 90 + 8;
+            } else if (code >= 100 && code <= 107) {
+                bgIdx = code - 100 + 8;
+            }
+        }
+
+        /** 冒号形式 SGR：38:5:n、38:2::r:g:b、38:2:r:g:b 等 */
+        private void applyColonSgr(String part) {
+            String[] f = part.split(":", -1);
+            if (f.length == 0) {
+                return;
+            }
+            int code = parseIntSafe(f[0]);
+            if ((code == 38 || code == 48) && f.length >= 3) {
+                int mode = parseIntSafe(f[1]);
+                if (mode == 5) {
+                    setSgrPalette(code, parseIntSafe(f[2]));
+                    return;
+                }
+                if (mode == 2) {
+                    // 标准形式 38:2:<colorspace>:r:g:b（colorspace 可为空），也接受省略 colorspace
+                    int off = f.length >= 6 ? 3 : 2;
+                    if (f.length >= off + 3) {
+                        setSgrRgb(code, parseIntSafe(f[off]),
+                                parseIntSafe(f[off + 1]), parseIntSafe(f[off + 2]));
+                    }
+                    return;
+                }
+            }
+            applySimpleSgr(code);
+        }
+
+        private void setSgrPalette(int code, int idx) {
+            if (idx < 0) {
+                idx = 0;
+            } else if (idx > 255) {
+                idx = 255;
+            }
+            if (code == 38) {
+                fgIdx = idx;
+            } else {
+                bgIdx = idx;
+            }
+        }
+
+        private void setSgrRgb(int code, int r, int g, int b) {
+            int idx = rgbIndex(r, g, b);
+            if (code == 38) {
+                fgIdx = idx;
+            } else {
+                bgIdx = idx;
+            }
+        }
+
+        /** 24 位真彩色写入动态调色板；超过 255 种后回退到 6x6x6 近似色 */
+        private int rgbIndex(int r, int g, int b) {
+            r = Math.max(0, Math.min(255, r));
+            g = Math.max(0, Math.min(255, g));
+            b = Math.max(0, Math.min(255, b));
+            int rgb = (r << 16) | (g << 8) | b;
+            Integer cached = extraColorIndex.get(rgb);
+            if (cached != null) {
+                return cached;
+            }
+            if (extraColors.size() < 255) {
+                int idx = 257 + extraColors.size();
+                extraColors.add(0xFF000000 | rgb);
+                extraColorIndex.put(rgb, idx);
+                return idx;
+            }
+            int ri = cubeLevelIndex(r);
+            int gi = cubeLevelIndex(g);
+            int bi = cubeLevelIndex(b);
+            return 16 + 36 * ri + 6 * gi + bi;
+        }
+
+        private static int cubeLevelIndex(int v) {
+            if (v < 48) return 0;
+            if (v < 115) return 1;
+            if (v < 155) return 2;
+            if (v < 195) return 3;
+            if (v < 235) return 4;
+            return 5;
         }
 
         private static int parseIntSafe(String s) {
@@ -1973,8 +2456,8 @@ public class SshClientActivity extends AppCompatActivity {
             }
         }
 
-        /** xterm 256 色映射 */
-        private static int paletteColor(int idx) {
+        /** xterm 256 色映射 + 真彩色动态调色板 */
+        private int paletteColor(int idx) {
             if (idx < 16) {
                 return idx < 8 ? BASE[idx] : BRIGHT[idx - 8];
             }
@@ -1985,8 +2468,17 @@ public class SshClientActivity extends AppCompatActivity {
                 int b = c % 6;
                 return Color.rgb(lev(r), lev(g), lev(b));
             }
-            int v = 8 + (idx - 232) * 10;
-            return Color.rgb(v, v, v);
+            if (idx < 256) {
+                int v = 8 + (idx - 232) * 10;
+                return Color.rgb(v, v, v);
+            }
+            if (idx < 512) {
+                int pos = idx - 257;
+                if (pos >= 0 && pos < extraColors.size()) {
+                    return extraColors.get(pos);
+                }
+            }
+            return 0xFF909090;
         }
 
         private static int lev(int x) {

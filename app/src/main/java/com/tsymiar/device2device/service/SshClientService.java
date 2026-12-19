@@ -56,9 +56,14 @@ public class SshClientService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         // 仅显式 STOP 才停；系统重建时 intent 为 null，当作恢复而非停止以免丢保活
         if (intent != null && ACTION_STOP.equals(intent.getAction())) {
-            releaseKeepAliveLocks();
-            stopForeground(true);
-            stopSelf();
+            // 先断开连接，再退出前台服务
+            new Thread(() -> {
+                SshClientHolder.get().core().disconnect();
+                SshClientHolder.get().setSession(null, null);
+                releaseKeepAliveLocks();
+                stopForeground(true);
+                stopSelf();
+            }, "ssh-client-stop").start();
             return START_NOT_STICKY;
         }
         // 进程被杀后服务重启时连接已不存在，别留一个误导性的常驻通知
@@ -68,7 +73,11 @@ public class SshClientService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
-        String title = intent.getStringExtra(EXTRA_TITLE);
+        String title = intent == null ? null : intent.getStringExtra(EXTRA_TITLE);
+        if (TextUtils.isEmpty(title)) {
+            // 重建时从持有者恢复会话标题
+            title = SshClientHolder.get().getSessionName();
+        }
         if (TextUtils.isEmpty(title)) {
             title = getString(R.string.ssh_client_title);
         }
@@ -135,12 +144,17 @@ public class SshClientService extends Service {
         }
         PendingIntent pi = PendingIntent.getActivity(this, 0, open, piFlags);
 
+        Intent stopIntent = new Intent(this, SshClientService.class).setAction(ACTION_STOP);
+        PendingIntent stopPi = PendingIntent.getService(this, 1, stopIntent, piFlags);
+
         return new NotificationCompat.Builder(this, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_stat_notify)
                 .setContentTitle(getString(R.string.ssh_notify_title))
                 .setContentText(title)
                 .setOngoing(true)
                 .setContentIntent(pi)
+                .addAction(android.R.drawable.ic_menu_close_clear_cancel,
+                        getString(R.string.ssh_disconnect), stopPi)
                 .setPriority(NotificationCompat.PRIORITY_LOW)
                 .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
                 .build();

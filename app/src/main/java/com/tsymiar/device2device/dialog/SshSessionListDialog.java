@@ -2,9 +2,13 @@ package com.tsymiar.device2device.dialog;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 import android.text.TextUtils;
+import android.text.method.PasswordTransformationMethod;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.widget.EditText;
@@ -17,6 +21,7 @@ import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.tsymiar.device2device.R;
 import com.tsymiar.device2device.activity.SshClientActivity;
 import com.tsymiar.device2device.entity.SshConnection;
+import com.tsymiar.device2device.utils.SshClientHolder;
 import com.tsymiar.device2device.utils.SshKeyStore;
 import com.tsymiar.device2device.utils.SshSessionStore;
 
@@ -24,6 +29,8 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * 会话列表浮窗：点击主页面「SSH 客户端」从底部弹出，点会话进入对应连接。
@@ -41,6 +48,7 @@ public class SshSessionListDialog {
     private View mEditorView;
     private SshConnection mEditing;
     private String mPendingKeyFile = "";
+    private boolean mClipboardFilled;
 
     public SshSessionListDialog(Activity activity) {
         mActivity = activity;
@@ -52,6 +60,7 @@ public class SshSessionListDialog {
         v.findViewById(R.id.btn_ssh_new).setOnClickListener(btn -> showEditor(new SshConnection()));
         v.findViewById(R.id.btn_ssh_temp).setOnClickListener(btn -> {
             mSheet.dismiss();
+            clearDisconnectedConsole();
             mActivity.startActivity(new Intent(mActivity, SshClientActivity.class));
         });
 
@@ -94,11 +103,20 @@ public class SshSessionListDialog {
             mContainer.addView(empty);
             return;
         }
+        String activeId = SshClientHolder.get().getSessionId();
+        boolean hasActive = SshClientHolder.get().core().isConnected()
+                && !TextUtils.isEmpty(activeId);
         for (SshConnection c : mSessions) {
             View item = LayoutInflater.from(mActivity)
                     .inflate(R.layout.item_ssh_connection, mContainer, false);
-            ((TextView) item.findViewById(R.id.tv_ssh_session_name)).setText(c.displayName());
-            ((TextView) item.findViewById(R.id.tv_ssh_session_detail)).setText(detail(c));
+            boolean active = hasActive && activeId.equals(c.id);
+            TextView nameView = item.findViewById(R.id.tv_ssh_session_name);
+            nameView.setText((active ? "● " : "") + c.label());
+            nameView.setTextColor(androidx.core.content.ContextCompat.getColor(
+                    mActivity, active ? R.color.market_accent : R.color.ui_text));
+            TextView detailView = item.findViewById(R.id.tv_ssh_session_detail);
+            detailView.setText((active ? mActivity.getString(R.string.common_connected)
+                    + " · " : "") + detail(c));
             item.setOnClickListener(v -> openSession(c));
             item.setOnLongClickListener(v -> {
                 showItemMenu(c);
@@ -108,13 +126,27 @@ public class SshSessionListDialog {
         }
     }
 
+    /** 未连接时切换会话：清空旧终端缓存 */
+    private void clearDisconnectedConsole() {
+        if (!SshClientHolder.get().core().isConnected()
+                && !SshClientHolder.get().core().isConnecting()) {
+            SshClientHolder.get().clearOutput();
+            SshClientHolder.get().setSession(null, null);
+        }
+    }
+
     private String detail(SshConnection c) {
-        return c.authType == SshConnection.AUTH_KEY ? "私钥认证" : "密码认证";
+        String auth = c.authType == SshConnection.AUTH_KEY
+                ? mActivity.getString(R.string.ssh_session_auth_key)
+                : mActivity.getString(R.string.ssh_session_auth_password);
+        return c.name == null || c.name.trim().isEmpty()
+                ? auth : c.displayName() + " · " + auth;
     }
 
     private void openSession(SshConnection c) {
         SshSessionStore.setLastId(mActivity, c.id);
         mSheet.dismiss();
+        clearDisconnectedConsole();
         Intent i = new Intent(mActivity, SshClientActivity.class);
         i.putExtra("conn_id", c.id);
         mActivity.startActivity(i);
@@ -155,13 +187,28 @@ public class SshSessionListDialog {
     private void showEditor(SshConnection conn) {
         mEditing = conn;
         mPendingKeyFile = conn.keyFile;
+        mClipboardFilled = false;
+        if (conn.id.isEmpty()) {
+            mClipboardFilled = applyClipboardSshInfo(conn);
+        }
         View v = LayoutInflater.from(mActivity).inflate(R.layout.dialog_ssh_connection, null);
         mEditorView = v;
 
         ((EditText) v.findViewById(R.id.et_ssh_host)).setText(conn.host);
         ((EditText) v.findViewById(R.id.et_ssh_port)).setText(String.valueOf(conn.port));
         ((EditText) v.findViewById(R.id.et_ssh_user)).setText(conn.user);
-        ((EditText) v.findViewById(R.id.et_ssh_password)).setText(conn.password);
+        EditText passField = v.findViewById(R.id.et_ssh_password);
+        passField.setText(conn.password);
+        final boolean[] passVisible = {false};
+        TextView passToggle = v.findViewById(R.id.btn_ssh_password_toggle);
+        passToggle.setOnClickListener(btn -> {
+            passVisible[0] = !passVisible[0];
+            passField.setTransformationMethod(passVisible[0]
+                    ? null : PasswordTransformationMethod.getInstance());
+            passField.setSelection(passField.getText().length());
+            passToggle.setText(passVisible[0]
+                    ? R.string.ssh_password_hide : R.string.ssh_password_show);
+        });
         ((EditText) v.findViewById(R.id.et_ssh_key_pass)).setText(conn.keyPassphrase);
         RadioGroup authGroup = v.findViewById(R.id.rg_ssh_auth);
         authGroup.check(conn.authType == SshConnection.AUTH_KEY
@@ -197,6 +244,97 @@ public class SshSessionListDialog {
                     }
                 }));
         dialog.show();
+        if (mClipboardFilled) {
+            Toast.makeText(mActivity, R.string.ssh_session_clipboard_filled,
+                    Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    // 解析 ssh user@host -p port # password: xxx（兼容 -pPORT、IPv6、中文密码）
+    private boolean applyClipboardSshInfo(SshConnection conn) {
+        try {
+            ClipboardManager cm =
+                    (ClipboardManager) mActivity.getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm == null || !cm.hasPrimaryClip()) {
+                return false;
+            }
+            ClipData clip = cm.getPrimaryClip();
+            if (clip == null || clip.getItemCount() == 0) {
+                return false;
+            }
+            CharSequence text = clip.getItemAt(0).getText();
+            if (TextUtils.isEmpty(text)) {
+                return false;
+            }
+            String cmd = text.toString().trim();
+            if (!cmd.regionMatches(true, 0, "ssh ", 0, 4)) {
+                return false;
+            }
+            String[] tokens = cmd.split("\\s+");
+            String userHost = null;
+            String portStr = null;
+            for (int i = 1; i < tokens.length; i++) {
+                String t = tokens[i];
+                if (t.startsWith("#")) {
+                    break;
+                }
+                if ("-p".equalsIgnoreCase(t)) {
+                    if (i + 1 < tokens.length) {
+                        portStr = tokens[++i];
+                    }
+                    continue;
+                }
+                if (t.length() > 2 && t.charAt(0) == '-'
+                        && (t.charAt(1) == 'p' || t.charAt(1) == 'P')) {
+                    portStr = t.substring(2);
+                    continue;
+                }
+                if (t.startsWith("-")) {
+                    continue;
+                }
+                if (userHost == null) {
+                    userHost = t;
+                }
+            }
+            if (TextUtils.isEmpty(userHost)) {
+                return false;
+            }
+            int at = userHost.lastIndexOf('@');
+            String user = at > 0 ? userHost.substring(0, at) : "";
+            String host = at >= 0 ? userHost.substring(at + 1) : userHost;
+            if (host.length() >= 2 && host.charAt(0) == '[' && host.endsWith("]")) {
+                host = host.substring(1, host.length() - 1);
+            }
+            if (TextUtils.isEmpty(host)) {
+                return false;
+            }
+            int port = 22;
+            if (!TextUtils.isEmpty(portStr)) {
+                try {
+                    int p = Integer.parseInt(portStr.replaceAll("[^0-9]", ""));
+                    if (p > 0 && p <= 65535) {
+                        port = p;
+                    }
+                } catch (NumberFormatException ignored) {
+                }
+            }
+            Matcher m = Pattern.compile("(?i)(?:password|密码)\\s*[:=]\\s*([^\\s#]+)")
+                    .matcher(cmd);
+            String pass = m.find() ? m.group(1) : "";
+            if (TextUtils.isEmpty(user) && TextUtils.isEmpty(pass)) {
+                return false;
+            }
+            conn.host = host;
+            conn.port = port;
+            conn.user = user;
+            conn.password = pass;
+            conn.authType = SshConnection.AUTH_PASSWORD;
+            conn.keyFile = "";
+            conn.keyPassphrase = "";
+            return true;
+        } catch (Exception ignored) {
+            return false;
+        }
     }
 
     private void updateAuthUi(int checkedId) {
@@ -204,7 +342,7 @@ public class SshSessionListDialog {
             return;
         }
         boolean keyAuth = checkedId == R.id.rb_ssh_key;
-        mEditorView.findViewById(R.id.et_ssh_password).setVisibility(keyAuth ? View.GONE : View.VISIBLE);
+        mEditorView.findViewById(R.id.row_ssh_password).setVisibility(keyAuth ? View.GONE : View.VISIBLE);
         mEditorView.findViewById(R.id.ssh_key_area).setVisibility(keyAuth ? View.VISIBLE : View.GONE);
     }
 

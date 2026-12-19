@@ -41,6 +41,12 @@ public class SshConnection {
         return (u.isEmpty() ? "" : u + "@") + h + ":" + port;
     }
 
+    /** 有自定义名称时优先显示 */
+    public String label() {
+        String n = name == null ? "" : name.trim();
+        return n.isEmpty() ? displayName() : n;
+    }
+
     public String endpoint() {
         return (host == null ? "" : host) + ":" + port;
     }
