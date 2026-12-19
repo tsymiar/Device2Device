@@ -115,6 +115,8 @@ public class LanMsgDialog extends Dialog {
     private EditText etMsg;
     private Button btnSend;
     private Button btnVoice;
+    /** 录音中显示的取消按钮：放弃本次录音，不发送 */
+    private Button btnVoiceCancel;
 
     /** 已发现的对端，按发现顺序排（LinkedHashMap 保证列表顺序稳定） */
     private final Map<String, Peer> mPeers = new LinkedHashMap<>();
@@ -242,6 +244,10 @@ public class LanMsgDialog extends Dialog {
         btnVoice = findViewById(R.id.btn_lan_voice);
         if (btnVoice != null) {
             btnVoice.setOnClickListener(v -> toggleVoiceRecord());
+        }
+        btnVoiceCancel = findViewById(R.id.btn_lan_voice_cancel);
+        if (btnVoiceCancel != null) {
+            btnVoiceCancel.setOnClickListener(v -> cancelVoiceRecord());
         }
 
         String selfIp = Utils.getLocalWifiIp(getContext());
@@ -772,6 +778,10 @@ public class LanMsgDialog extends Dialog {
             setVoiceWeight(1f, 0);
             btnVoice.setTextColor(resolveColor(R.color.lan_error));
         }
+        if (btnVoiceCancel != null) {
+            btnVoiceCancel.setVisibility(View.VISIBLE);
+            btnVoiceCancel.setEnabled(true);
+        }
         updateSendEnabled();
         mRecordStartMs = System.currentTimeMillis();
         updateRecordTickerLabel();
@@ -860,6 +870,16 @@ public class LanMsgDialog extends Dialog {
         }
     }
 
+    /** 放弃本次录音：停掉计时与超时，丢弃已录内容，不发送也不画气泡 */
+    private void cancelVoiceRecord() {
+        if (!mVoice.isRecording()) return;
+        cancelVoiceTimeout();
+        cancelVoiceTicker();
+        mVoice.cancel();
+        restoreVoiceButton();
+        Toast.makeText(getContext(), R.string.lan_msg_record_discard, Toast.LENGTH_SHORT).show();
+    }
+
     private void cancelVoiceTimeout() {
         if (mVoiceTimeout != null) {
             mVoiceHandler.removeCallbacks(mVoiceTimeout);
@@ -875,6 +895,10 @@ public class LanMsgDialog extends Dialog {
             setVoiceWeight(0, 4);
             btnVoice.setText(R.string.lan_msg_record);
             btnVoice.setTextColor(resolveColor(R.color.lan_text));
+        }
+        if (btnVoiceCancel != null) {
+            btnVoiceCancel.setVisibility(View.GONE);
+            btnVoiceCancel.setEnabled(false);
         }
         updateSendEnabled();
     }

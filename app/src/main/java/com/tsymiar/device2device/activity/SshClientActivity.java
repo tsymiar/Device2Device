@@ -25,6 +25,7 @@ import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.ArrayAdapter;
 import android.widget.AutoCompleteTextView;
@@ -56,11 +57,7 @@ import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * SSH 客户端：持久交互 shell + 流式输出，命令历史联想与回溯。
- * 从会话列表进入时自动载入配置与认证方式；也支持「临时连接」的手动表单。
- * 网络操作在后台线程，结果回主线程刷新 UI。
- */
+/** SSH 客户端：持久交互 shell + 流式输出、命令历史与联想；网络操作在后台线程。 */
 public class SshClientActivity extends AppCompatActivity {
     private static final String TAG = "SshClientActivity";
     private static final String PREFS = "ssh_client_prefs";
@@ -76,6 +73,17 @@ public class SshClientActivity extends AppCompatActivity {
     private Button mConnectBtn;
     private TextView mOutput;
     private ScrollView mScroll;
+    /** 跟随滚动：放到绘制前执行，确保 TextView 已 layout，fullScroll 才拿到真实底部 */
+    private boolean mFollowScrollPending;
+    private final ViewTreeObserver.OnPreDrawListener mFollowScrollPreDraw = () -> {
+        if (mFollowScrollPending) {
+            mFollowScrollPending = false;
+            followTerminal();
+        }
+        return true;
+    };
+    /** 可视区宽/高变化后同步 PTY 尺寸（防抖）：键盘动画/旋转结束后只同步一次 */
+    private final Runnable mSizeSyncRunner = () -> syncTerminalSize();
     private TextView mConnStatus;
     private TerminalInputEditText mCmd;
     private LinearLayout mConnToggle;
@@ -94,6 +102,9 @@ public class SshClientActivity extends AppCompatActivity {
     private Button mKeyDown;
     private final Handler mRepeatHandler = new Handler(Looper.getMainLooper());
     private int mLastVisibleHeight;
+    private int mLastContentWidth;
+    /** 软键盘是否显示：键盘按钮在「弹出/收起」间切换，按钮文字同步反映状态 */
+    private boolean mKeyboardVisible;
     private Button mKeyFontMinus;
     private Button mKeyFontPlus;
     private Button mKeyTheme;
@@ -110,6 +121,8 @@ public class SshClientActivity extends AppCompatActivity {
 
     private final SshClientCore mCore = SshClientHolder.get().core();
     private boolean mConnecting = false;
+    /** 保存本实例注册的输出监听，onDestroy 时精确移除，避免误清新实例的监听 */
+    private SshClientCore.OutputListener mOutputListener;
     private boolean mConnExpanded = true;
     /** 从会话列表进入时非空；临时连接为 null */
     private SshConnection mConn;
@@ -125,6 +138,10 @@ public class SshClientActivity extends AppCompatActivity {
     private AnsiRenderer mAnsi;
     private int mFontSize = 12;
     private float mFontSizeFloat = 12f;
+    /** 全屏程序（jtop/htop）自动使用的小字号：为的是拿到足够列数，不改用户保存的字号 */
+    private boolean mCompactFontActive;
+    private int mCompactFontSize = 8;
+    private static final int FULLSCREEN_TARGET_COLS = 96;
     private ScaleGestureDetector mScaleDetector;
     private float mTerminalDownX, mTerminalDownY;
     private int mThemeIndex = 0;
@@ -164,7 +181,11 @@ public class SshClientActivity extends AppCompatActivity {
         mFabSend = findViewById(R.id.fab_send);
         mFabRestore = findViewById(R.id.fab_send_restore);
 
-        mAnsi = new AnsiRenderer(mOutput);
+        mAnsi = new AnsiRenderer(mOutput, this::onFullScreenModeChanged);
+        // 渲染完成后再标记滚动：即便渲染 post 晚于绘制，也能在下一帧补滚到底
+        mAnsi.setAfterRender(this::scheduleScrollBottom);
+        // 已连接时配置标题栏会隐藏，点这行状态文本即可重新展开（含断开按钮）
+        mConnStatus.setOnClickListener(v -> setConnExpanded(!mConnExpanded));
         mFontSize = prefs().getInt("font_size", 12);
         mFontSizeFloat = mFontSize;
         mThemeIndex = prefs().getInt("theme", 0);
@@ -174,15 +195,7 @@ public class SshClientActivity extends AppCompatActivity {
         applyFontSize();
         applyTheme();
 
-        // 旋转/分屏等导致输出区宽度变化时，PTY 同步发 window-change，
-        // 服务端按新列数折行与定位光标，历史重绘才不会错位
-        mOutput.addOnLayoutChangeListener((v, left, top, right, bottom,
-                                           oldLeft, oldTop, oldRight, oldBottom) -> {
-            if ((right - left) != (oldRight - oldLeft)) {
-                syncTerminalSize();
-            }
-        });
-
+        // 宽度变化由下方 GlobalLayoutListener 统一防抖同步，避免键盘动画期误算 PTY 列数
         String connId = getIntent().getStringExtra("conn_id");
         mConn = connId == null ? null : SshSessionStore.get(this, connId);
         if (mConn != null) {
@@ -190,10 +203,11 @@ public class SshClientActivity extends AppCompatActivity {
             mPort.setText(String.valueOf(mConn.port));
             mUser.setText(mConn.user);
             mPass.setText(mConn.authType == SshConnection.AUTH_PASSWORD ? mConn.password : "");
-            setConnExpanded(false);
         } else {
             loadConnection();
         }
+        // 进入客户端先展开连接配置，方便查看/修改连接信息；连接成功后自动收起
+        setConnExpanded(true);
         updateConnStatus();
 
         // 后台可能还连着：恢复缓存输出，接上实时监听，并还原已连接 UI
@@ -202,16 +216,27 @@ public class SshClientActivity extends AppCompatActivity {
             mAnsi.resetStyle();
             mAnsi.resetCursor();
             mAnsi.feed(cached);
-            mScroll.post(() -> mScroll.fullScroll(View.FOCUS_DOWN));
+            scheduleScrollBottom();
         }
-        SshClientHolder.get().setListener(text -> runOnUiThread(() -> appendServerOutput(text)));
+        mOutputListener = text -> runOnUiThread(() -> {
+            if (!isFinishing() && !isDestroyed()) {
+                appendServerOutput(text);
+            }
+        });
+        SshClientHolder.get().setListener(mOutputListener);
         // 对端断开（pump 读到 EOF/异常）时把 UI 同步回未连接态，避免按钮停在「断开」却发不出命令
         mCore.setConnectionListener(reason -> runOnUiThread(() -> handleRemoteDisconnect(reason)));
         if (mCore.isConnected()) {
             mConnectBtn.setText(R.string.ssh_disconnect);
             setConnectedUi(true);
+            setConnExpanded(false); // 已连接：保持配置收起
             updateConnStatus();
             loadRemoteCompletions(); // 从通知/重建回来时补拉一次
+        } else if (mCore.isConnecting()) {
+            // 连接尚在进行（旋转/通知返回）：禁用按钮，防止重复发起 connect
+            mConnecting = true;
+            mConnectBtn.setEnabled(false);
+            updateConnStatus();
         }
 
         mHistory = loadHistory();
@@ -301,10 +326,10 @@ public class SshClientActivity extends AppCompatActivity {
         mKeyEsc.setOnClickListener(v -> sendLive("\u001b"));
         mKeyHome.setOnClickListener(v -> sendLive("\u001b[H"));
         mKeyEnd.setOnClickListener(v -> sendLive("\u001b[F"));
-        attachRepeat(mKeyUp, () -> sendLive("\u001b[A"));
-        attachRepeat(mKeyDown, () -> sendLive("\u001b[B"));
-        attachRepeat(mKeyLeft, () -> sendLive("\u001b[D"));
-        attachRepeat(mKeyRight, () -> sendLive("\u001b[C"));
+        attachRepeat(mKeyUp, () -> sendArrow('A'));
+        attachRepeat(mKeyDown, () -> sendArrow('B'));
+        attachRepeat(mKeyLeft, () -> sendArrow('D'));
+        attachRepeat(mKeyRight, () -> sendArrow('C'));
         mKeyFontMinus.setOnClickListener(v -> changeFontSize(-1));
         mKeyFontPlus.setOnClickListener(v -> changeFontSize(1));
         mKeyTheme.setOnClickListener(v -> {
@@ -313,16 +338,28 @@ public class SshClientActivity extends AppCompatActivity {
             Toast.makeText(this, getString(R.string.ssh_theme_prefix, THEMES[mThemeIndex].name), Toast.LENGTH_SHORT).show();
         });
         mKeyClear.setOnClickListener(v -> clearHistory());
-        // 显式唤起软键盘：连接后即使键盘曾被收起，点它也能重新聚焦终端输入并弹出键盘
-        mKeyKeyboard.setOnClickListener(v -> focusTerminalInput());
+        // 键盘按钮：已显示则收起，未显示则聚焦终端输入并弹出
+        mKeyKeyboard.setOnClickListener(v -> {
+            if (isKeyboardVisible()) {
+                hideKeyboard();
+                mKeyKeyboard.setText("键盘");
+            } else {
+                focusTerminalInput();
+                mKeyKeyboard.setText("收起");
+            }
+        });
 
         mConnectBtn.setOnClickListener(v -> {
-            if (mCore.isConnected() || mConnecting) {
+            // 以 Core 状态为准，避免重建后本地标志丢失导致并发 connect
+            if (mCore.isConnected() || mConnecting || mCore.isConnecting()) {
                 disconnect();
             } else {
                 connect();
             }
         });
+
+        // 输出刷新后的跟随滚动放到绘制前执行，确保 TextView 已完成 layout
+        mScroll.getViewTreeObserver().addOnPreDrawListener(mFollowScrollPreDraw);
 
         // ScrollView 会消费 click，用 ACTION_UP 位移判断「点击」
         mScroll.setOnTouchListener((v, event) -> {
@@ -352,7 +389,7 @@ public class SshClientActivity extends AppCompatActivity {
                 new ScaleGestureDetector.SimpleOnScaleGestureListener() {
                     @Override
                     public boolean onScaleBegin(ScaleGestureDetector detector) {
-                        mFontSizeFloat = mFontSize;
+                        mFontSizeFloat = mCompactFontActive ? mCompactFontSize : mFontSize;
                         return true;
                     }
 
@@ -361,10 +398,15 @@ public class SshClientActivity extends AppCompatActivity {
                         mFontSizeFloat = Math.max(5f,
                                 Math.min(30f, mFontSizeFloat * detector.getScaleFactor()));
                         int next = Math.round(mFontSizeFloat);
-                        if (next != mFontSize) {
-                            mFontSize = next;
+                        int current = mCompactFontActive ? mCompactFontSize : mFontSize;
+                        if (next != current) {
+                            if (mCompactFontActive) {
+                                mCompactFontSize = next;
+                            } else {
+                                mFontSize = next;
+                                prefs().edit().putInt("font_size", mFontSize).apply();
+                            }
                             applyFontSize();
-                            prefs().edit().putInt("font_size", mFontSize).apply();
                             // 字号变了每行列数就变了，立刻同步 PTY，让服务端按新宽度折行，
                             // 不必等下次连接才生效
                             syncTerminalSize();
@@ -373,21 +415,36 @@ public class SshClientActivity extends AppCompatActivity {
                     }
                 });
 
-        // 键盘弹出（可用高度变小）时重排会让之前的滚动失效，再滚一次到底部
+        // 可视区尺寸变化时防抖同步 PTY 宽高，避免动画期瞬时尺寸让 jtop 按错误列重绘
         View root = findViewById(R.id.ssh_client_root);
         root.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
             Rect r = new Rect();
             root.getWindowVisibleDisplayFrame(r);
             int visibleHeight = r.height();
-            if (mLastVisibleHeight == 0) {
+            int contentWidth = mOutput.getWidth();
+            // 返回键等其他方式收起键盘时，同步按钮文字
+            boolean kbVisible = isKeyboardVisible();
+            if (kbVisible != mKeyboardVisible) {
+                mKeyboardVisible = kbVisible;
+                mKeyKeyboard.setText(kbVisible ? "收起" : "键盘");
+            }
+            if (mLastVisibleHeight == 0 || mLastContentWidth == 0) {
                 mLastVisibleHeight = visibleHeight;
+                mLastContentWidth = contentWidth;
                 return;
             }
-            int diff = mLastVisibleHeight - visibleHeight;
+            int heightDiff = Math.abs(mLastVisibleHeight - visibleHeight);
+            int widthDiff = Math.abs(mLastContentWidth - contentWidth);
             mLastVisibleHeight = visibleHeight;
-            if (diff > 100) {
-                mScroll.post(() -> mScroll.fullScroll(View.FOCUS_DOWN));
+            mLastContentWidth = contentWidth;
+            // 忽略状态栏等微小抖动；宽或高任一明显变化都要重算 PTY 尺寸
+            if (heightDiff < 80 && widthDiff < 8) {
+                return;
             }
+            root.removeCallbacks(mSizeSyncRunner);
+            root.postDelayed(mSizeSyncRunner, 250);
+            // 跟随视图：全屏程序滚顶部、普通输出滚底部
+            scheduleScrollBottom();
         });
     }
 
@@ -402,7 +459,54 @@ public class SshClientActivity extends AppCompatActivity {
     private void setConnExpanded(boolean expanded) {
         mConnExpanded = expanded;
         mConnBody.setVisibility(expanded ? View.VISIBLE : View.GONE);
+        // 已连接且收起时连标题栏一起隐藏，只留一行状态文本，把高度让给终端；
+        // 点状态文本可再次展开（否则连接/断开按钮也跟着藏起来）。
+        mConnToggle.setVisibility(expanded || !mCore.isConnected() ? View.VISIBLE : View.GONE);
         mConnArrow.setText(expanded ? "▾" : "▴");
+        updateConnStatus();
+    }
+
+    /** 全屏程序（jtop/htop）自动切紧凑字号以换取约 96 列，退出后恢复用户字号 */
+    private void onFullScreenModeChanged(boolean fullScreen) {
+        if (fullScreen == mCompactFontActive) {
+            return;
+        }
+        if (fullScreen) {
+            Paint p = mOutput.getPaint();
+            float charW = p.measureText("M");
+            int w = mOutput.getWidth();
+            if (charW > 0 && w > 0) {
+                int colsNow = Math.max(1, (int) (w / charW));
+                mCompactFontSize = Math.round((float) mFontSize * colsNow / FULLSCREEN_TARGET_COLS);
+            } else {
+                mCompactFontSize = mFontSize - 4;
+            }
+            mCompactFontSize = Math.max(5, Math.min(mFontSize, mCompactFontSize));
+            mCompactFontActive = true;
+        } else {
+            mCompactFontActive = false;
+        }
+        mFontSizeFloat = mCompactFontActive ? mCompactFontSize : mFontSize;
+        applyFontSize();
+        hideKeyboard(); // 全屏程序需要完整屏幕高度，收起软键盘
+        scheduleScrollBottom();
+        syncTerminalSize();
+    }
+
+    /** 软键盘是否显示：用 decor view 可见区高度差判断，兼容 adjustResize/adjustPan */
+    private boolean isKeyboardVisible() {
+        View decor = getWindow().getDecorView();
+        Rect r = new Rect();
+        decor.getWindowVisibleDisplayFrame(r);
+        int threshold = Math.round(120 * getResources().getDisplayMetrics().density);
+        return decor.getHeight() - r.height() > threshold;
+    }
+
+    private void hideKeyboard() {
+        InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (imm != null) {
+            imm.hideSoftInputFromWindow(mOutput.getWindowToken(), 0);
+        }
     }
 
     /** 点终端任意空白处：让嵌在终端里的输入框拿焦点并弹键盘 */
@@ -415,7 +519,7 @@ public class SshClientActivity extends AppCompatActivity {
         if (imm != null) {
             imm.showSoftInput(mCmd, InputMethodManager.SHOW_IMPLICIT);
         }
-        mScroll.post(() -> mScroll.fullScroll(View.FOCUS_DOWN));
+        scheduleScrollBottom();
     }
 
     /** 首次拖动时把 gravity 定位换成绝对 margin，避免布局重排后位置跑掉 */
@@ -435,9 +539,13 @@ public class SshClientActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
-        // 连接交给进程级持有者：Activity 销毁不断开，只摘掉 UI 监听避免泄漏
-        SshClientHolder.get().setListener(null);
+        // 连接交给进程级持有者：Activity 销毁不断开，只精确摘掉本实例的 UI 监听避免泄漏
+        SshClientHolder.get().removeListener(mOutputListener);
+        mCore.setConnectionListener(null);
         mRepeatHandler.removeCallbacksAndMessages(null);
+        if (mScroll != null && mScroll.getViewTreeObserver().isAlive()) {
+            mScroll.getViewTreeObserver().removeOnPreDrawListener(mFollowScrollPreDraw);
+        }
         super.onDestroy();
     }
 
@@ -506,8 +614,8 @@ public class SshClientActivity extends AppCompatActivity {
         mRemoteCommands.clear();
         appendOutput("→ 正在连接 " + user + "@" + host + ":" + port + " …\n");
 
-        // 先挂监听，避免错过开场 banner
-        SshClientHolder.get().setListener(text -> runOnUiThread(() -> appendServerOutput(text)));
+        // 先挂监听，避免错过开场 banner（复用 onCreate 注册的同一个实例）
+        SshClientHolder.get().setListener(mOutputListener);
 
         new Thread(() -> {
             try {
@@ -516,9 +624,19 @@ public class SshClientActivity extends AppCompatActivity {
                 mCore.connect(getApplicationContext(), host, port, user, auth, pty[0], pty[1]);
                 runOnUiThread(() -> {
                     mConnecting = false;
+                    if (isFinishing() || isDestroyed()) {
+                        return; // 旧实例已被重建，新实例会在 onCreate 按 Core 状态恢复
+                    }
+                    if (!mCore.isConnected()) {
+                        // 成功回调与断线回调可能乱序：以 Core 实时状态为准，不落在假连接态
+                        handleRemoteDisconnect("连接已断开");
+                        return;
+                    }
                     mConnectBtn.setText(R.string.ssh_disconnect);
                     mConnectBtn.setEnabled(true);
                     setConnectedUi(true);
+                    setConnExpanded(false); // 连接成功：收起配置，把空间让给终端
+                    hideKeyboard();
                     updateConnStatus();
                     // 起前台服务：状态栏常驻，下拉点击回到本会话
                     String title = user + "@" + host + ":" + port;
@@ -545,6 +663,7 @@ public class SshClientActivity extends AppCompatActivity {
         mConnectBtn.setEnabled(true);
         setConnectedUi(false);
         setInputsEnabled(true);
+        setConnExpanded(true);
     }
 
     /** 对端主动断开：Core 的 pump 线程回调，切回 UI 后把状态栏/按钮/工具栏恢复成未连接态 */
@@ -554,6 +673,7 @@ public class SshClientActivity extends AppCompatActivity {
         mConnectBtn.setEnabled(true);
         setConnectedUi(false);
         setInputsEnabled(true);
+        setConnExpanded(true); // 断开后重新展开配置，便于重连
         updateConnStatus();
         SshClientService.stop(getApplicationContext());
         appendOutput("— 连接已断开（" + reason + "）—\n");
@@ -585,6 +705,7 @@ public class SshClientActivity extends AppCompatActivity {
                 mConnectBtn.setText(R.string.ssh_connect);
                 setConnectedUi(false);
                 setInputsEnabled(true);
+                setConnExpanded(true);
                 updateConnStatus();
                 appendOutput("— 已断开连接 —\n");
             });
@@ -599,6 +720,15 @@ public class SshClientActivity extends AppCompatActivity {
         }
         mCmd.setEnabled(connected);
         setInputsEnabled(!connected);
+    }
+
+    /** 全屏程序用 SS3（ESC O x），普通 shell 用 CSI（ESC [ x）发方向键 */
+    private void sendArrow(final char dir) {
+        if (mAnsi.isFullScreenMode()) {
+            sendLive("\u001bO" + dir);
+        } else {
+            sendLive("\u001b[" + dir);
+        }
     }
 
     /** 实时终端：文本/控制序列统一走这里，未连接时给出提示而不静默丢弃 */
@@ -616,33 +746,36 @@ public class SshClientActivity extends AppCompatActivity {
         mCore.send(raw);
     }
 
-    /** 悬浮发送键：实时模式下仅等价于回车，命令已在输入过程中逐字发给服务端 */
+    /** 悬浮发送键：实时模式下仅等价于回车，走统一去重入口避免软键盘回车重复执行 */
     private void sendCommand() {
         if (!mCore.isConnected()) {
             Toast.makeText(this, R.string.ssh_not_connected, Toast.LENGTH_SHORT).show();
             return;
         }
-        mCore.send("\r");
+        mCmd.fireEnter();
     }
 
-    /** 箭头键长按连续触发：按下立即执行一次，长按后定时重复，松手停止 */
+    /** 箭头键长按连续触发：每个键用独立 Runnable，松手只停自己，不多指互相打断 */
     private void attachRepeat(View view, final Runnable action) {
+        final Runnable repeater = new Runnable() {
+            @Override
+            public void run() {
+                action.run();
+                mRepeatHandler.postDelayed(this, 90);
+            }
+        };
+        view.setTag(repeater);
         view.setOnTouchListener((v, event) -> {
             switch (event.getAction()) {
                 case MotionEvent.ACTION_DOWN:
                     action.run();
-                    mRepeatHandler.postDelayed(new Runnable() {
-                        @Override
-                        public void run() {
-                            action.run();
-                            mRepeatHandler.postDelayed(this, 90);
-                        }
-                    }, 400);
+                    mRepeatHandler.removeCallbacks(repeater);
+                    mRepeatHandler.postDelayed(repeater, 400);
                     v.setPressed(true);
                     return true;
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
-                    mRepeatHandler.removeCallbacksAndMessages(null);
+                    mRepeatHandler.removeCallbacks(repeater);
                     v.setPressed(false);
                     return true;
                 default:
@@ -789,11 +922,31 @@ public class SshClientActivity extends AppCompatActivity {
         mPass.setEnabled(enabled);
     }
 
+    /**
+     * 跟随终端视图：全屏程序（jtop/htop，整屏从顶部重绘）滚到顶部，
+     * 普通 shell 输出滚到底部。裁剪尾部空行后普通输出滚底不会落到空白区。
+     */
+    private void followTerminal() {
+        if (mAnsi.isFullScreenMode()) {
+            mScroll.scrollTo(0, 0);
+        } else {
+            mScroll.fullScroll(View.FOCUS_DOWN);
+        }
+    }
+
+    /** 滚动跟随（节流）：高频输出只置一次标志，绘制前统一滚到真实底部 */
+    private void scheduleScrollBottom() {
+        mFollowScrollPending = true;
+        // 触发一次绘制：下一帧 renderRunner 会先把新内容写进 TextView，
+        // 随后 OnPreDraw 在 layout 完成后执行 followTerminal，拿到真实高度。
+        mScroll.invalidate();
+    }
+
     /** 服务端输出：流式渲染，保留 ANSI 样式状态 */
     private void appendServerOutput(String text) {
         mAnsi.feed(text);
         trimOutput();
-        mScroll.post(() -> mScroll.fullScroll(View.FOCUS_DOWN));
+        scheduleScrollBottom();
     }
 
     /** 本地提示：先复位颜色，否则会被上一条彩色输出染色 */
@@ -801,7 +954,7 @@ public class SshClientActivity extends AppCompatActivity {
         mAnsi.resetStyle();
         mAnsi.feed(text);
         trimOutput();
-        mScroll.post(() -> mScroll.fullScroll(View.FOCUS_DOWN));
+        scheduleScrollBottom();
     }
 
     private void trimOutput() {
@@ -809,17 +962,17 @@ public class SshClientActivity extends AppCompatActivity {
     }
 
     private void changeFontSize(int delta) {
-        int next = mFontSize + delta;
-        if (next < 5) {
-            next = 5;
+        int current = mCompactFontActive ? mCompactFontSize : mFontSize;
+        int next = Math.max(5, Math.min(30, current + delta));
+        if (mCompactFontActive) {
+            // 全屏程序里 A-/A+ 只改当前显示，不改用户保存的字号
+            mCompactFontSize = next;
+        } else {
+            mFontSize = next;
+            prefs().edit().putInt("font_size", mFontSize).apply();
         }
-        if (next > 30) {
-            next = 30;
-        }
-        mFontSize = next;
         mFontSizeFloat = next;
         applyFontSize();
-        prefs().edit().putInt("font_size", mFontSize).apply();
         syncTerminalSize();
     }
 
@@ -831,6 +984,7 @@ public class SshClientActivity extends AppCompatActivity {
     private final Runnable mSyncSizeRunnable = () -> {
         int[] pty = terminalPtySize();
         mAnsi.setCols(pty[0]);
+        mAnsi.setScreenRows(pty[1]);
         if (mCore.isConnected()) {
             mCore.resizePty(pty[0], pty[1]);
         }
@@ -848,13 +1002,16 @@ public class SshClientActivity extends AppCompatActivity {
      */
     private int[] terminalPtySize() {
         try {
-            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-            p.setTypeface(Typeface.MONOSPACE);
-            p.setTextSize(mOutput.getTextSize());
+            // 直接用 TextView 自己的 Paint 量宽度：它带着真实的 typeface/textSize/
+            // letterSpacing，和最终绘制同一套参数。之前用新建的 Paint(MONOSPACE)
+            // 测量，某些机型上与 TextView 实际字宽不一致，导致列数偏小、jtop 画不满屏。
+            Paint p = mOutput.getPaint();
             float charW = p.measureText("M");
             float lineH = mOutput.getLineHeight();
             int w = mOutput.getWidth();
-            int h = mScroll.getHeight();
+            // ScrollView 自身有 10dp 上下 padding，行数是「内容区」高度决定的；
+            // 用整个 ScrollView 高度会多算两行，jtop 的底框就会落到可视区之外。
+            int h = mScroll.getHeight() - mScroll.getPaddingTop() - mScroll.getPaddingBottom();
             if (charW <= 0 || lineH <= 0 || w <= 0 || h <= 0) {
                 return new int[]{120, 40};
             }
@@ -867,10 +1024,11 @@ public class SshClientActivity extends AppCompatActivity {
     }
 
     private void applyFontSize() {
-        mOutput.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, mFontSize);
+        int sp = mCompactFontActive ? mCompactFontSize : mFontSize;
+        mOutput.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, sp);
         // 输入行比输出小一号，缩放时同步跟随
         if (mCmd != null) {
-            mCmd.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, Math.max(8, mFontSize - 1));
+            mCmd.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, Math.max(8, sp - 1));
         }
     }
 
@@ -912,7 +1070,8 @@ public class SshClientActivity extends AppCompatActivity {
         String fp = mCore.getServerFingerprint();
         String fpSuffix = TextUtils.isEmpty(fp) ? ""
                 : getString(R.string.ssh_fingerprint_suffix, fp.substring(0, Math.min(fp.length(), 24)));
-        mConnStatus.setText(getString(R.string.ssh_conn_status, name, fpSuffix));
+        String hint = (mCore.isConnected() && !mConnExpanded) ? "  ·  点击展开" : "";
+        mConnStatus.setText(getString(R.string.ssh_conn_status, name, fpSuffix + hint));
     }
 
     /** 静默拉取对端命令表与 bash 历史，作为输入框联想候选；不写入终端输出 */
@@ -959,9 +1118,9 @@ public class SshClientActivity extends AppCompatActivity {
                     }
                 }
                 rebuildSuggestions();
-                if (!remoteCmds.isEmpty()) {
-                    appendOutput("✔ 已从对端载入 " + remoteCmds.size() + " 条命令候选；Tab 补全走对端 shell。\n");
-                }
+                // 命令候选/历史已在上面载入。这里不再往终端写提示：
+                // 它是本地状态、并非服务端输出，切后台重建回来会再打一条，
+                // 全屏 ncurses 程序（jtop/htop）运行时还会破坏画面。
             });
         }, "ssh-load-completions").start();
     }
@@ -1080,8 +1239,19 @@ public class SshClientActivity extends AppCompatActivity {
      * 跨数据块保持样式，并缓存被截断的半个转义序列。
      */
     private static final class AnsiRenderer {
+        interface FullScreenListener {
+            void onChanged(boolean fullScreen);
+        }
+
         private final TextView target;
+        private final FullScreenListener listener;
         private final StringBuilder pending = new StringBuilder();
+        /** 渲染完成后回调（用于触发跟随滚动，确保拿到最新内容高度） */
+        private Runnable afterRender;
+
+        void setAfterRender(Runnable r) {
+            afterRender = r;
+        }
 
         /** 滚动缓冲上限（行） */
         private static final int MAX_ROWS = 500;
@@ -1115,8 +1285,23 @@ public class SshClientActivity extends AppCompatActivity {
                 return col < style.length ? style[col] : DEFAULT_PACKED;
             }
 
-            /** [from,to) 覆盖为空格（默认样式） */
+            boolean isBlank() {
+                for (int k = 0; k < text.length(); k++) {
+                    if (text.charAt(k) != ' ') {
+                        return false;
+                    }
+                }
+                return true;
+            }
+
+            /**
+             * [from,to) 覆盖为空格（默认样式）。
+             * 必须把行补到 to（通常是 cols），不能只覆盖已有长度：ncurses 全屏程序
+             * （jtop/htop）先 ESC[2J/ESC[K 清行再逐列绘制，若行长度不扩到列宽，
+             * 边框右半段就没有格子承载， jtop 表框会只画到屏幕一部分、右侧留白。
+             */
             void blank(int from, int to) {
+                ensure(to);
                 int e = Math.min(to, text.length());
                 for (int k = Math.max(0, from); k < e; k++) {
                     text.setCharAt(k, ' ');
@@ -1180,9 +1365,43 @@ public class SshClientActivity extends AppCompatActivity {
         private int savedRow = -1;
         private int savedCol = -1;
 
-        AnsiRenderer(TextView target) {
+        // 字符集状态：ncurses（jtop/htop 等）用 ESC(B 切回 ASCII、ESC)0 切到 DEC 线描集，
+        // 再用 SO(0x0E)/SI(0x0F) 在 G1/G0 间切换。不跟踪就会把 B/0 当可见字符、把 q 显示成字母。
+        private char g0Charset = 'B';
+        private char g1Charset = 'B';
+        private boolean useG1 = false;
+
+        // jtop/htop 等全屏程序会进入 alternate screen（CSI ?1049h/?47h），
+        // 内容从顶部整屏重绘。这类程序要滚到顶部而不是底部，否则上半部分被顶掉。
+        private boolean fullScreenMode = false;
+        /** PTY 行数：全屏模式下渲染补足到整屏，底部信息才会贴在可视区底边 */
+        private int screenRows = 0;
+
+        boolean isFullScreenMode() {
+            return fullScreenMode;
+        }
+
+        void setScreenRows(int rows) {
+            screenRows = rows;
+            target.post(renderRunner);
+        }
+
+        /**
+         * 渲染节流：ncurses（jtop/htop）全屏刷新一帧会被拆成几十个 TCP 包，
+         * 每包都全量重建 500 行文本+span 造成卡顿。用消息队列去重，
+         * 同一时刻只保留一个待执行的 render，网格始终先吃完全部数据再画一次。
+         */
+        private final Runnable renderRunner = this::render;
+
+        AnsiRenderer(TextView target, FullScreenListener listener) {
             this.target = target;
+            this.listener = listener;
             lines.add(new Row());
+        }
+
+        private void scheduleRender() {
+            target.removeCallbacks(renderRunner);
+            target.post(renderRunner);
         }
 
         private static int pack(int fg, int bg, int flg) {
@@ -1259,7 +1478,7 @@ public class SshClientActivity extends AppCompatActivity {
                     if (next < 0) {
                         // 转义序列被数据块截断，留到下次
                         pending.append(data, i, n);
-                        render();
+                        scheduleRender();
                         return;
                     }
                     i = next;
@@ -1284,15 +1503,61 @@ public class SshClientActivity extends AppCompatActivity {
                     curCol = Math.min(cols - 1, ((curCol / 8) + 1) * 8);
                     wrapPending = false;
                     i++;
+                } else if (c == 0x0E) {
+                    // SO：启用 G1 字符集（DEC 线描集）
+                    useG1 = true;
+                    i++;
+                } else if (c == 0x0F) {
+                    // SI：切回 G0（ASCII）
+                    useG1 = false;
+                    i++;
                 } else if (c >= ' ') {
-                    putChar(c);
+                    char active = useG1 ? g1Charset : g0Charset;
+                    putChar(active == '0' ? decSpecial(c) : c);
                     i++;
                 } else {
                     // 其余控制字符（BEL、SO/SI 等）忽略
                     i++;
                 }
             }
-            render();
+            scheduleRender();
+        }
+
+        /**
+         * DEC 特殊图形/线描字符集（VT100）映射。ncurses 在 G1 设为 '0' 后用
+         * q=横线、x=竖线、l/k/m/j=四角 等画表格，不映射就会显示成 qqq、xxx。
+         */
+        private static char decSpecial(char c) {
+            switch (c) {
+                case 'q': return '\u2500'; // ─ 水平线
+                case 'x': return '\u2502'; // │ 垂直线
+                case 'l': return '\u250C'; // ┌ 左上
+                case 'k': return '\u2510'; // ┐ 右上
+                case 'm': return '\u2514'; // └ 左下
+                case 'j': return '\u2518'; // ┘ 右下
+                case 't': return '\u251C'; // ├ 左叉
+                case 'u': return '\u2524'; // ┤ 右叉
+                case 'v': return '\u2534'; // ┴ 下叉
+                case 'w': return '\u252C'; // ┬ 上叉
+                case 'n': return '\u253C'; // ┼ 交叉
+                case 'a': return '\u2592'; // ▒ 棋盘格
+                case 'f': return '\u00B0'; // ° 度
+                case 'g': return '\u00B1'; // ±
+                case 'h': return '\u2424'; // ␤ 换行符
+                case 'i': return '\u240B'; // ␋
+                case 'b': return '\u2409'; // ␉ 制表符
+                case 'c': return '\u240C'; // ␌ 换页符
+                case 'd': return '\u240D'; // ␍ 回车符
+                case 'e': return '\u240A'; // ␊ 换行符
+                case 'z': return '\u2265'; // ≥
+                case 'y': return '\u2264'; // ≤
+                case '{': return '\u03C0'; // π
+                case '|': return '\u2260'; // ≠
+                case '}': return '\u00A3'; // £
+                case '~': return '\u00B7'; // ·
+                case '_': return '\u00A0'; // 空格
+                default: return c;
+            }
         }
 
         private void putChar(char c) {
@@ -1319,16 +1584,38 @@ public class SshClientActivity extends AppCompatActivity {
                 target.setText("", TextView.BufferType.EDITABLE);
                 ed = target.getEditableText();
             }
+            // 只渲染到最后一行有内容的行（并保证光标所在行可见），不把尾部空行
+            // 一起写进 TextView——否则 ScrollView 被几百行空行撑高，fullScroll 到底
+            // 就停在一片空白上，全屏程序（jtop）的内容反而要手动下拉才看得到。
+            int rows = lines.size();
+            if (fullScreenMode && screenRows > 0) {
+                // 全屏程序（jtop）按 PTY 行列布局，必须补足到整屏：否则尾部空行被裁掉，
+                // TextView 高度小于可视区，底部 CPU/GPU 方框就会飘在屏幕中间。
+                rows = Math.min(screenRows, MAX_ROWS);
+            } else {
+                while (rows > 0 && lines.get(rows - 1).isBlank()) {
+                    rows--;
+                }
+                rows = Math.max(rows, Math.min(curRow + 1, lines.size()));
+                if (rows <= 0) {
+                    rows = 1;
+                }
+            }
+
+            while (lines.size() < rows) {
+                lines.add(new Row());
+            }
+
             SpannableStringBuilder out = new SpannableStringBuilder();
-            int[] rowStart = new int[lines.size()];
-            for (int i = 0; i < lines.size(); i++) {
+            int[] rowStart = new int[rows];
+            for (int i = 0; i < rows; i++) {
                 if (i > 0) {
                     out.append('\n');
                 }
                 rowStart[i] = out.length();
                 out.append(lines.get(i).text);
             }
-            for (int i = 0; i < lines.size(); i++) {
+            for (int i = 0; i < rows; i++) {
                 Row r = lines.get(i);
                 int base = rowStart[i];
                 int len = r.text.length();
@@ -1351,7 +1638,7 @@ public class SshClientActivity extends AppCompatActivity {
                 ed.removeSpan(cursorSpan);
                 cursorSpan = null;
             }
-            if (curRow < lines.size()) {
+            if (curRow < rows) {
                 Row r = lines.get(curRow);
                 int pos = rowStart[curRow] + Math.min(curCol, r.text.length());
                 if (curCol >= r.text.length()) {
@@ -1359,6 +1646,9 @@ public class SshClientActivity extends AppCompatActivity {
                 }
                 cursorSpan = new BackgroundColorSpan(cursorBg);
                 ed.setSpan(cursorSpan, pos, pos + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+            if (afterRender != null) {
+                afterRender.run();
             }
         }
 
@@ -1435,7 +1725,22 @@ public class SshClientActivity extends AppCompatActivity {
                     curCol = savedCol;
                     ensureRow(curRow);
                 }
+            } else if (kind == '(' || kind == ')' || kind == '*' || kind == '+') {
+                // 字符集指定 ESC ( X / ESC ) X（G0/G1），是三字节序列：
+                // 必须连第三个字节一起吞掉，否则 B/0 会作为可见字符漏到屏幕上。
+                // 若第三个字节不在本块内，留给下次拼接后再解析。
+                if (i + 2 >= n) {
+                    return -1;
+                }
+                char charset = data.charAt(i + 2);
+                if (kind == '(' || kind == '*') {
+                    g0Charset = charset;
+                } else {
+                    g1Charset = charset;
+                }
+                return i + 3;
             }
+            // 其余两字节 ESC 序列（如 ESC= / ESC> 等）直接吞掉两个字节
             return i + 2;
         }
 
@@ -1443,6 +1748,17 @@ public class SshClientActivity extends AppCompatActivity {
         private void applyCsi(String data, int start, int end, char finalChar) {
             // '?' 开头的私有模式序列（如 ?25l 隐藏光标、?2004h 括号粘贴）直接忽略
             if (start < end && data.charAt(start) == '?') {
+                // 但 alternate screen 切换必须识别：全屏程序进入/退出时据此切换滚动策略
+                String priv = data.substring(start, end);
+                if (priv.contains("1049") || priv.contains("47")) {
+                    boolean next = finalChar == 'h';
+                    if (next != fullScreenMode) {
+                        fullScreenMode = next;
+                        if (listener != null) {
+                            listener.onChanged(next);
+                        }
+                    }
+                }
                 return;
             }
             int[] p = parseParams(data, start, end);
@@ -1457,7 +1773,10 @@ public class SshClientActivity extends AppCompatActivity {
                     wrapPending = false;
                     break;
                 case 'B':
-                    curRow = Math.min(Math.max(0, lines.size() - 1), curRow + Math.max(1, p0));
+                    // 相对下移：目标行超出当前网格时要扩展，否则 ncurses 全屏重绘
+                    // （先 ESC[2J 清屏只剩 1 行，再逐行定位）会被钳在第 0 行。
+                    curRow = Math.min(MAX_ROWS - 1, curRow + Math.max(1, p0));
+                    ensureRow(curRow);
                     wrapPending = false;
                     break;
                 case 'C':
@@ -1469,7 +1788,8 @@ public class SshClientActivity extends AppCompatActivity {
                     wrapPending = false;
                     break;
                 case 'E':
-                    curRow = Math.min(Math.max(0, lines.size() - 1), curRow + Math.max(1, p0));
+                    curRow = Math.min(MAX_ROWS - 1, curRow + Math.max(1, p0));
+                    ensureRow(curRow);
                     curCol = 0;
                     break;
                 case 'F':
@@ -1482,13 +1802,19 @@ public class SshClientActivity extends AppCompatActivity {
                     wrapPending = false;
                     break;
                 case 'd':
-                    curRow = Math.min(Math.max(0, Math.max(1, p0) - 1), Math.max(0, lines.size() - 1));
+                    // VPA：绝对行定位（1 基）。清屏后网格只剩 1 行，必须扩展，
+                    // 否则 jtop/htop 按行号重绘时全被钳到第 0 行。
+                    curRow = Math.min(MAX_ROWS - 1, Math.max(0, Math.max(1, p0) - 1));
+                    ensureRow(curRow);
                     break;
                 case 'H':
                 case 'f': {
-                    // 光标到指定行列（1 基）
-                    curRow = Math.min(Math.max(0, Math.max(1, p0) - 1), Math.max(0, lines.size() - 1));
+                    // 光标到指定行列（1 基）。同理：目标行超出当前网格时要扩展，
+                    // 不能钳到 lines.size()-1——ncurses 先 ESC[2J 清屏再从第 1 行
+                    // 逐行 ESC[n;1H 定位绘制，钳制会把所有行叠到一行。
+                    curRow = Math.min(MAX_ROWS - 1, Math.max(0, Math.max(1, p0) - 1));
                     curCol = Math.min(Math.max(0, Math.max(1, p1) - 1), cols - 1);
+                    ensureRow(curRow);
                     wrapPending = false;
                     break;
                 }

@@ -133,7 +133,9 @@ public class FileMsgServerService extends Service {
             port = getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt(PREFS_PORT, 0);
         }
         if (port <= 0) {
-            Log.w(TAG, "no port persisted, stopping");
+            String reason = "No port configured, file receive service stopping";
+            Log.w(TAG, reason);
+            SelectActivity.serviceLog(getApplicationContext(), reason);
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -253,7 +255,9 @@ public class FileMsgServerService extends Service {
             }
             if (!wakeLock.isHeld()) wakeLock.acquire();
         } catch (Exception e) {
-            Log.w(TAG, "acquire wake lock failed: " + e.getMessage());
+            String reason = "WakeLock acquire failed: " + e.getMessage();
+            Log.w(TAG, reason);
+            SelectActivity.serviceLog(getApplicationContext(), reason);
         }
         try {
             if (wifiLock == null) {
@@ -265,7 +269,9 @@ public class FileMsgServerService extends Service {
             }
             if (!wifiLock.isHeld()) wifiLock.acquire();
         } catch (Exception e) {
-            Log.w(TAG, "acquire wifi lock failed: " + e.getMessage());
+            String reason = "WiFi lock acquire failed: " + e.getMessage();
+            Log.w(TAG, reason);
+            SelectActivity.serviceLog(getApplicationContext(), reason);
         }
     }
 

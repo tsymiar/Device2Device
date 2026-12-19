@@ -78,7 +78,7 @@ public class TerminalInputEditText extends AppCompatAutoCompleteTextView {
     }
 
     /** 统一的回车入口：300ms 内的重复回车意图只发一次，避免命令执行两遍 */
-    private void fireEnter() {
+    public void fireEnter() {
         long now = SystemClock.elapsedRealtime();
         if (now - mLastEnterMs < ENTER_DEDUPE_MS) {
             keepEmpty();

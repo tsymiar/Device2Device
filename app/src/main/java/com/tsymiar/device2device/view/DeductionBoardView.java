@@ -85,28 +85,30 @@ public class DeductionBoardView extends View {
     /** 顶部固定区按标题宽度给「第 N 章」留位，两处共用 */
     private static final String TITLE = "声纹推演盘";
 
+    /** 横屏基础字号：逻辑像素 = LAND_FONT_BASE * s * 2.3，与竖屏体感对齐 */
+    private static final float LAND_FONT_BASE = 18f;
     /** 竖屏多行文本行距系数：黑体默认行距对中文偏紧 */
     private static final float PORTRAIT_LINE_SPACING = 1.06f;
     /** 竖屏字号档位 */
     private static final float P_BODY_S = 0.52f;
     private static final float P_HINT_S = 0.44f;
     private static final float P_CHIP_S = 0.5f;
-    /** 竖屏间距档位（逻辑 px） */
-    private static final float P_HEAD_GAP = 30f;
-    private static final float P_SECTION_GAP = 32f;
+    /** 竖屏间距档位（逻辑 px）：紧凑化后一屏能看到更多内容 */
+    private static final float P_HEAD_GAP = 26f;
+    private static final float P_SECTION_GAP = 28f;
 
     // 竖屏布局常量（逻辑画布 640 宽）
     private static final float P_L = 24f, P_R = 616f;
     private static final float P_REL_Y = 68f, P_REL_X0 = 336f;
     private static final float P_CHIP_W = 64f, P_CHIP_H = 30f, P_CHIP_GAP = 6f;
-    private static final float P_LIB_Y = 140f; // 样本库标题基线，须在裁剪起点之下
+    private static final float P_LIB_Y = 134f; // 样本库标题基线，须在裁剪起点之下
     private static final float P_CARD_W = P_R - P_L;
     private static final float P_CARD_Y0 = P_LIB_Y + 28f; // 卡片条顶 y
-    private static final float P_CARD_H = 112f;
+    private static final float P_CARD_H = 104f;
     private static final float P_CARD_GAP = 10f;
     /** 小节标题字号：卡片下沿留白要按它的上升部算，写死数值会顶住 */
     private static final float P_SECTION_TITLE_S = 0.68f;
-    private static final float P_CARD_GAP_V = 16f;
+    private static final float P_CARD_GAP_V = 14f;
 
     // 横屏样本库：底部横向卡片条（结果区铺底时隐藏）
     private static final float L_SHELF_X0 = -0.95f, L_SHELF_X1 = 0.45f;
@@ -115,7 +117,7 @@ public class DeductionBoardView extends View {
     private static final float L_SHELF_GAP = 8f;
 
     private static final float P_BAR_L = 130f, P_BAR_W = 300f;
-    private static final float P_SLOT_H = 92f, P_SLOT_GAP = 12f;
+    private static final float P_SLOT_H = 86f, P_SLOT_GAP = 10f;
     private static final float P_SCROLL_TOP = 94f; // 滚动区裁剪起点（关系行下沿）
 
     public DeductionBoardView(Context context) {
@@ -219,7 +221,7 @@ public class DeductionBoardView extends View {
     }
 
     private void renderBoard(Canvas c) {
-        drawText(c, gx2x(-0.45f), gy2y(0.9f), "声纹推演盘", Color.rgb(0, 220, 200), 0.8f);
+        drawText(c, gx2x(-0.45f), gy2y(0.86f), "声纹推演盘", Color.rgb(0, 220, 200), 0.8f);
         String[] slotNames = { "样本", "干预动作", "时间锚点" };
 
         float bx = -0.45f, by = 0.7f, bw = 0.9f, bh = 0.18f, gap = 0.06f;
@@ -228,20 +230,21 @@ public class DeductionBoardView extends View {
             drawRect(c, bx, y - bh, bw, bh, Color.argb(160, 15, 20, 35), true);
             int bc = (mDragging && mSelectedSample >= 0) ? Color.rgb(0, 220, 200) : Color.argb(80, 60, 90, 130);
             drawRect(c, bx, y - bh, bw, bh, bc, false);
-            drawText(c, gx2x(bx + 0.02f), gy2y(y - 0.03f), String.format("槽%d：%s", i + 1, slotNames[i]),
+            // 字号放大后三行按槽高重新分布：槽高 0.18，基线分别在 -0.05/-0.105/-0.155
+            drawText(c, gx2x(bx + 0.02f), gy2y(y - 0.05f), String.format("槽%d：%s", i + 1, slotNames[i]),
                     Color.argb(170, 150, 180, 210), 0.35f);
 
             DeductionData.DeductionSlot slot = mSlots[i];
             if (slot.sampleId >= 0) {
                 DeductionData.DeductionSample s = mEngine.findSample(slot.sampleId);
                 if (s != null) {
-                    drawText(c, gx2x(bx + 0.02f), gy2y(y - 0.08f), "-> " + s.name, s.color(), 0.45f);
+                    drawText(c, gx2x(bx + 0.02f), gy2y(y - 0.105f), "-> " + s.name, s.color(), 0.45f);
                     String act = String.format("动作：%s   锚点：%s", slot.action.label(), slot.anchor.label());
-                    drawText(c, gx2x(bx + 0.02f), gy2y(y - 0.12f), act, Color.argb(160, 180, 200, 220),
+                    drawText(c, gx2x(bx + 0.02f), gy2y(y - 0.155f), act, Color.argb(160, 180, 200, 220),
                             fitScale(act, 0.32f, w2x(bw - 0.04f)));
                 }
             } else {
-                drawText(c, gx2x(bx + 0.02f), gy2y(y - 0.08f), "（拖拽样本到此处）", Color.argb(120, 80, 100, 130), 0.32f);
+                drawText(c, gx2x(bx + 0.02f), gy2y(y - 0.105f), "（拖拽样本到此处）", Color.argb(120, 80, 100, 130), 0.32f);
             }
         }
 
@@ -283,7 +286,7 @@ public class DeductionBoardView extends View {
             }
         }
         // 状态行放 chips 下方，避免与结果区(-0.35)重叠
-        renderChipStatusL(c, bx, chipY + 0.10f);
+        renderChipStatusL(c, bx, chipY + 0.14f);
 
         // 拖拽轨迹 + 跟随光标的样本名
         if (mDragging && mSelectedSample >= 0
@@ -301,8 +304,8 @@ public class DeductionBoardView extends View {
     private void renderProposition(Canvas c) {
         DeductionData.Proposition p = mEngine.currentProposition();
         if (p != null) {
-            drawText(c, gx2x(0.5f), gy2y(0.9f), "待验证命题", Color.rgb(255, 210, 100), 0.6f);
-            drawTextWrapped(c, gx2x(0.5f), gy2y(0.8f), p.text, Color.rgb(230, 210, 170), 0.4f,
+            drawText(c, gx2x(0.5f), gy2y(0.86f), "待验证命题", Color.rgb(255, 210, 100), 0.6f);
+            drawTextWrapped(c, gx2x(0.5f), gy2y(0.74f), p.text, Color.rgb(230, 210, 170), 0.4f,
                     (int) w2x(0.44f));
         }
 
@@ -480,7 +483,7 @@ public class DeductionBoardView extends View {
                 if (s != null) {
                     drawTextCentered(c, boxX, boxW, sy + 52, "-> " + s.name, s.color(), 0.7f);
                     String act = String.format("动作：%s   锚点：%s", slot.action.label(), slot.anchor.label());
-                    drawTextCentered(c, boxX, boxW, sy + 76, act, Color.argb(160, 180, 200, 220), P_BODY_S);
+                    drawTextCentered(c, boxX, boxW, sy + 72, act, Color.argb(160, 180, 200, 220), P_BODY_S);
                 }
             } else {
                 drawTextCentered(c, boxX, boxW, sy + 52, "（拖拽样本到此处）",
@@ -580,13 +583,14 @@ public class DeductionBoardView extends View {
             }
             drawRectP(c, P_L + i * (pw + pgap), py, pw, ph, col, true);
         }
-        // 留足标题上升部（缩字号后约 22 逻辑 px），否则「偏差能量」压住方块
-        py += ph + 26;
+        // 留足下一节标题的上升部 + 呼吸间距：标题放大后写死的 26 已不够，
+        // 会让「偏差能量」压住上面的方块条，这里按实际行高动态计算。
+        py += ph + lineHeight(P_SECTION_TITLE_S) * 0.85f + 8f;
         if (mEngine.allSoulFragmentsCollected()) {
             int a = (int) ((0.5f + 0.4f * (float) Math.sin(t * 2.0)) * 255);
             drawText(c, P_L, py, "碎片拼合成一张脸——那是林薇母亲的最终模样。",
                     Color.argb(a, 255, 230, 150), P_BODY_S);
-            py += 26;
+            py += lineHeight(P_BODY_S) + 8f;
         }
         return py;
     }
@@ -1188,14 +1192,11 @@ public class DeductionBoardView extends View {
             for (int li = 0; li < lines.length; ++li) c.drawText(lines[li], x, y + li * lh, mPaint);
             return;
         }
-        // 横屏：沿用经典坐标模型
-        mPaint.setTextSize(16f * s * 2.3f);
-        c.save();
-        c.translate(x, y);
-        c.scale(s, s);
+        // 横屏：字号只随 s 线性缩放一次。之前再 c.scale(s,s) 造成 s² 双重缩小，
+        // s=0.35 的正文被缩到约 4px，几乎看不见；这里直接在逻辑坐标按基线号绘制。
+        mPaint.setTextSize(LAND_FONT_BASE * s * 2.3f);
         float lh = mPaint.getFontSpacing();
-        for (int li = 0; li < lines.length; ++li) c.drawText(lines[li], 0, li * lh, mPaint);
-        c.restore();
+        for (int li = 0; li < lines.length; ++li) c.drawText(lines[li], x, y + li * lh, mPaint);
     }
 
     /** 小节标题：加粗绘制，层级高于正文 */
@@ -1216,20 +1217,16 @@ public class DeductionBoardView extends View {
             for (int li = 0; li < lines.size(); ++li) c.drawText(lines.get(li), x, y + li * lh, mPaint);
             return;
         }
-        // 横屏：沿用经典坐标模型
-        mPaint.setTextSize(16f * s * 2.3f);
+        // 横屏：与 drawText 同样只缩放一次，折行宽度与绘制宽度保持同一套逻辑像素
+        mPaint.setTextSize(LAND_FONT_BASE * s * 2.3f);
         List<String> lines = wrapText(t, maxPx);
-        c.save();
-        c.translate(x, y);
-        c.scale(s, s);
         float lh = mPaint.getFontSpacing();
-        for (int li = 0; li < lines.size(); ++li) c.drawText(lines.get(li), 0, li * lh, mPaint);
-        c.restore();
+        for (int li = 0; li < lines.size(); ++li) c.drawText(lines.get(li), x, y + li * lh, mPaint);
     }
 
     /** 竖屏画布内的逻辑字号：最终物理字号 ≈ 26*s（像素密度缩放），不同屏宽/密度下体感一致 */
     private float fontLogicalPx(float s) {
-        if (!mPortrait) return 16f * s * 2.3f;
+        if (!mPortrait) return LAND_FONT_BASE * s * 2.3f;
         float d = getResources().getDisplayMetrics().density;
         return 26f * s * d / Math.max(mCanvasScale, 1f);
     }
@@ -1249,7 +1246,7 @@ public class DeductionBoardView extends View {
         mPaint.reset();
         mPaint.setAntiAlias(true);
         mPaint.setTypeface(Typeface.DEFAULT);
-        mPaint.setTextSize(16f * s * 2.3f);
+        mPaint.setTextSize(LAND_FONT_BASE * s * 2.3f);
         return mPaint.getFontSpacing() / (mLogH / 2f);
     }
 

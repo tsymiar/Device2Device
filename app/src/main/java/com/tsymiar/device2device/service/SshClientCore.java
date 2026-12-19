@@ -29,20 +29,15 @@ import java.util.EnumSet;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * SSH 客户端核心（薄封装 Apache MINA SSHD client）。
- *
- * 依赖与服务端相同，故必须走 {@link SshServerCore#installAndroidHooks} 的 Android 兼容处理，
- * 否则 client 初始化会崩。
- *
- * 连接后打开持久交互 shell（非逐条 exec）：cd / export 状态可保留，且能发送控制键；
- * 输出由后台 pump 线程回调 {@link OutputListener}。
- *
- * 认证支持密码与私钥两种（与 JuiceSSH 的 password / identity 对应）；
- * 主机密钥采用首次信任 + 后续比对，不再无条件接受。
+ * 须先调用 {@link SshServerCore#installAndroidHooks} 做 Android 兼容。
+ * 连接后打开持久交互 shell（保留 cd/export 状态），输出由 pump 线程回调 {@link OutputListener}。
+ * 支持密码/私钥认证，主机密钥首次信任 + 后续比对。
  */
 public final class SshClientCore {
     private static final String TAG = "SshClientCore";
@@ -63,6 +58,12 @@ public final class SshClientCore {
     private volatile ConnectionListener connectionListener;
     /** 连接存活标志：pump 读到 EOF/异常后立即置 false，保证 isConnected() 与 UI 状态一致 */
     private volatile boolean alive = false;
+    /** 连接中标志：connect 阻塞在 verify/auth 期间为 true，防止并发 connect/disconnect 竞态 */
+    private volatile boolean connecting = false;
+    /** 连接代次：每次断开递增，用于让过期 connect 的结果失效、避免旧连接"复活" */
+    private volatile int generation = 0;
+    /** 所有连接状态的读写都在此锁内，保证 connect 与 disconnect 互斥 */
+    private final Object mLock = new Object();
     /** 连接建立时刻：刚建连的一小段时间内忽略 window-change，避免 shell 启动期被尺寸变更扰动 */
     private volatile long connectedAtMs = 0;
     private static final long RESIZE_GRACE_MS = 1500;
@@ -74,6 +75,13 @@ public final class SshClientCore {
     /** 单线程写入器：write 是网络 I/O，留在主线程会抛 NetworkOnMainThreadException；单线程同时保证命令顺序。 */
     private final ExecutorService writer = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "ssh-client-writer");
+        t.setDaemon(true);
+        return t;
+    });
+
+    /** 定时器：宽限期内被推迟的 PTY 尺寸变更，到点后回投到 writer */
+    private final ScheduledExecutorService resizer = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "ssh-client-resizer");
         t.setDaemon(true);
         return t;
     });
@@ -145,29 +153,40 @@ public final class SshClientCore {
     public void connect(Context context, String host, int port, String user, Auth auth,
                         int ptyCols, int ptyRows)
             throws Exception {
+        final int myGen;
+        synchronized (mLock) {
+            if (connecting || alive) {
+                throw new IllegalStateException("already connected or connecting");
+            }
+            connecting = true;
+            myGen = generation;
+            serverFingerprint = "";
+            expectedFingerprint = "";
+            hostKeyChanged = false;
+        }
+
         SshServerCore.installAndroidHooks(context.getApplicationContext());
         SshClient sshClient = SshClient.setUpDefaultClient();
-
-        serverFingerprint = "";
-        expectedFingerprint = "";
-        hostKeyChanged = false;
-        // 首次连接记住指纹，之后不一致直接拒绝
-        sshClient.setServerKeyVerifier((session, remote, serverKey) -> {
-            String fp = SshKnownHostsStore.fingerprint(serverKey);
-            serverFingerprint = fp;
-            SshKnownHostsStore.Result r = SshKnownHostsStore.check(context, host, port, fp);
-            if (r == SshKnownHostsStore.Result.MISMATCH) {
-                expectedFingerprint = SshKnownHostsStore.stored(context, host, port);
-                hostKeyChanged = true;
-                Log.w(TAG, "host key mismatch for " + host + ":" + port
-                        + " expected=" + expectedFingerprint + " actual=" + fp);
-                return false;
-            }
-            return true;
-        });
-        sshClient.start();
+        ClientSession s = null;
+        ChannelShell shell = null;
+        boolean committed = false;
         try {
-            ClientSession s = sshClient.connect(user, host, port)
+            // 首次连接记住指纹，之后不一致直接拒绝
+            sshClient.setServerKeyVerifier((verSession, remote, serverKey) -> {
+                String fp = SshKnownHostsStore.fingerprint(serverKey);
+                serverFingerprint = fp;
+                SshKnownHostsStore.Result r = SshKnownHostsStore.check(context, host, port, fp);
+                if (r == SshKnownHostsStore.Result.MISMATCH) {
+                    expectedFingerprint = SshKnownHostsStore.stored(context, host, port);
+                    hostKeyChanged = true;
+                    Log.w(TAG, "host key mismatch for " + host + ":" + port
+                            + " expected=" + expectedFingerprint + " actual=" + fp);
+                    return false;
+                }
+                return true;
+            });
+            sshClient.start();
+            s = sshClient.connect(user, host, port)
                     .verify(CONNECT_TIMEOUT_MS)
                     .getSession();
 
@@ -190,30 +209,42 @@ public final class SshClientCore {
             }
             s.auth().verify(AUTH_TIMEOUT_MS);
 
-            // 请求 PTY：由服务端回显输入，app 不再本地回显。
-            // 列数必须与屏幕实际可显示列数一致：服务端按这个宽度做折行与光标算术，
-            // 宽度不匹配时上下键历史重绘会错位、长命令折行位置对不上。
+            // PTY 列数须与屏幕一致，否则服务端折行与光标算术会错位
             ptyCols = Math.max(20, ptyCols > 0 ? ptyCols : 120);
             ptyRows = Math.max(5, ptyRows > 0 ? ptyRows : 40);
-            ChannelShell shell = s.createShellChannel();
+            shell = s.createShellChannel();
             shell.setPtyType("xterm-256color");
             shell.setPtyColumns(ptyCols);
             shell.setPtyLines(ptyRows);
             shell.open().verify(SHELL_TIMEOUT_MS);
 
-            client = sshClient;
-            session = s;
-            shellChannel = shell;
-            shellIn = shell.getInvertedIn();
-            shellOut = shell.getInvertedOut();
-            alive = true;
-            connectedAtMs = System.currentTimeMillis();
+            synchronized (mLock) {
+                // 连接过程中若发生 disconnect，generation 已变，这次连接结果作废料处理
+                if (myGen != generation) {
+                    throw new IOException("connection cancelled");
+                }
+                client = sshClient;
+                session = s;
+                shellChannel = shell;
+                shellIn = shell.getInvertedIn();
+                shellOut = shell.getInvertedOut();
+                alive = true;
+                connecting = false;
+                connectedAtMs = System.currentTimeMillis();
+                committed = true;
+            }
             startPump();
         } catch (Exception e) {
-            try {
-                sshClient.close();
-            } catch (Exception ignored) {
-                // 失败时关闭，避免 NIO 线程泄漏
+            synchronized (mLock) {
+                if (myGen == generation) {
+                    connecting = false;
+                }
+            }
+            // 只有未提交的连接才由这里关闭；已提交的连接交给 disconnect/pump 统一清理
+            if (!committed) {
+                closeQuietly(shell);
+                closeQuietly(s);
+                closeQuietly(sshClient);
             }
             if (hostKeyChanged) {
                 throw new HostKeyChangedException(expectedFingerprint, serverFingerprint);
@@ -297,6 +328,8 @@ public final class SshClientCore {
             out.flush();
         } catch (IOException e) {
             Log.w(TAG, "send failed: " + e.getMessage());
+            // 半开连接下 pump 可能还没读到 EOF，写失败同样意味着连接已不可用
+            handleDisconnected("发送失败：" + e.getMessage());
         }
     }
 
@@ -345,37 +378,77 @@ public final class SshClientCore {
                     }
                 }
                 Log.i(TAG, "ssh client pump ended: EOF(-1) from server");
-                if (alive) {
-                    alive = false;
-                    notifyDisconnected("对端关闭了连接");
-                }
+                handleDisconnected("对端关闭了连接");
             } catch (IOException e) {
                 Log.i(TAG, "ssh client pump ended: IOException " + e.getMessage());
-                if (alive) {
-                    alive = false;
-                    notifyDisconnected("连接异常：" + e.getMessage());
-                }
+                handleDisconnected("连接异常：" + e.getMessage());
             }
         }, "ssh-client-pump");
         pumpThread.setDaemon(true);
         pumpThread.start();
     }
 
-    /** pump 线程检测到对端断开时回调 UI（非主线程，调用方自行切回 UI） */
-    private void notifyDisconnected(String reason) {
-        ConnectionListener l = connectionListener;
-        if (l != null) {
+    /** 供 UI 查询：connect 正在阻塞执行中（此时 isConnected 仍为 false） */
+    public boolean isConnecting() {
+        return connecting;
+    }
+
+    /** 统一断线：递增代次、释放底层资源、回调 UI；幂等 */
+    private void handleDisconnected(String reason) {
+        final boolean wasAlive;
+        final Thread pump;
+        final ChannelShell ch;
+        final ClientSession s;
+        final SshClient c;
+        final ConnectionListener l;
+        synchronized (mLock) {
+            wasAlive = alive;
+            generation++;
+            connecting = false;
+            alive = false;
+            pump = pumpThread;
+            pumpThread = null;
+            ch = shellChannel;
+            shellChannel = null;
+            shellIn = null;
+            shellOut = null;
+            s = session;
+            session = null;
+            c = client;
+            client = null;
+            l = connectionListener;
+        }
+        if (pump != null && pump != Thread.currentThread()) {
+            pump.interrupt();
+        }
+        closeQuietly(ch);
+        closeQuietly(s);
+        closeQuietly(c);
+        if (wasAlive && l != null) {
             l.onDisconnected(reason);
+        }
+        Log.i(TAG, "ssh client disconnected: " + reason);
+    }
+
+    private static void closeQuietly(SshClient c) {
+        if (c != null) {
+            try { c.close(); } catch (Exception ignored) {}
         }
     }
 
-    /**
-     * 会话中途调整 PTY 尺寸：把 window-change 请求投递到 writer 单线程队列，
-     * 与命令写入严格串行。绝不能在 UI 线程直接 ch.sendWindowChange——那会与
-     * writer 线程对同一 ChannelShell 的写并发，导致 SSH 包交错、服务端解析失败而断连
-     * （缩放时高频触发，必然踩中）。
-     * 缩放期间请求密集，用 pending 合并为最后一次尺寸，只排一个任务，避免刷屏式 window-change。
-     */
+    private static void closeQuietly(ClientSession s) {
+        if (s != null) {
+            try { s.close(); } catch (Exception ignored) {}
+        }
+    }
+
+    private static void closeQuietly(ChannelShell ch) {
+        if (ch != null) {
+            try { ch.close(); } catch (Exception ignored) {}
+        }
+    }
+
+    /** window-change 须与命令写入串行（并发会致 SSH 包交错断连），密集请求合并为最后一次 */
     private final int[] pendingResize = new int[]{-1, -1};
     private final AtomicBoolean resizeScheduled = new AtomicBoolean(false);
 
@@ -409,9 +482,14 @@ public final class SshClientCore {
         if (ch == null || !alive) {
             return;
         }
-        // 刚建连时 shell 还在启动，此时发 window-change 会扰动部分服务端的 shell；
-        // 连接时已按屏幕尺寸设置了 PTY，宽限期内无需再发。
-        if (System.currentTimeMillis() - connectedAtMs < RESIZE_GRACE_MS) {
+        // 宽限期内不直接丢弃，推迟到结束后按 pending 的最新尺寸重发，避免用兜底宽度折行
+        long elapsed = System.currentTimeMillis() - connectedAtMs;
+        if (elapsed < RESIZE_GRACE_MS) {
+            resizer.schedule(() -> {
+                if (resizeScheduled.compareAndSet(false, true)) {
+                    writer.execute(this::drainResize);
+                }
+            }, RESIZE_GRACE_MS - elapsed, TimeUnit.MILLISECONDS);
             return;
         }
         if (cols < 0 || (cols == ptyCols && rows == ptyRows)) {
@@ -427,37 +505,6 @@ public final class SshClientCore {
     }
 
     public void disconnect() {
-        alive = false;
-        Thread t = pumpThread;
-        if (t != null) {
-            t.interrupt();
-        }
-        ChannelShell ch = shellChannel;
-        shellChannel = null;
-        shellIn = null;
-        shellOut = null;
-        if (ch != null) {
-            try {
-                ch.close();
-            } catch (Exception ignored) {
-            }
-        }
-        ClientSession s = session;
-        session = null;
-        if (s != null) {
-            try {
-                s.close();
-            } catch (Exception ignored) {
-            }
-        }
-        SshClient c = client;
-        client = null;
-        if (c != null) {
-            try {
-                c.close();
-            } catch (Exception ignored) {
-            }
-        }
-        Log.i(TAG, "ssh client disconnected");
+        handleDisconnected("manual");
     }
 }
