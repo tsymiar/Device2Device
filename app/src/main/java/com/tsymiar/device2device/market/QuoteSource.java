@@ -2139,15 +2139,17 @@ public final class QuoteSource {
             else if (yearly) key = yearKey(quote.time);
             else key = weekKey(quote.time);
             float[] bar = bars.get(key);
-                // bar[4]: 区间累计换手率
+            // bar[4]=累计量, bar[5]=累计额, bar[6]=累计换手率
             if (bar == null) {
                 bars.put(key, new float[]{quote.open, quote.high, quote.low, quote.close,
-                        quote.turnoverRate});
+                        quote.volume, quote.amount, quote.turnoverRate});
             } else {
                 if (quote.high > bar[1]) bar[1] = quote.high;
                 if (quote.low < bar[2]) bar[2] = quote.low;
                 bar[3] = quote.close;
-                bar[4] += quote.turnoverRate;
+                bar[4] += quote.volume;
+                bar[5] += quote.amount;
+                bar[6] += quote.turnoverRate;
             }
             stamps.put(key, quote.time);
         }
@@ -2155,7 +2157,7 @@ public final class QuoteSource {
         for (Map.Entry<String, float[]> entry : bars.entrySet()) {
             float[] bar = entry.getValue();
             out.add(new Quote(stamps.get(entry.getKey()), bar[0], bar[1], bar[2], bar[3],
-                    0f, bar[3], bar[4]));
+                    bar[4], bar[5], bar[6]));
         }
         return out;
     }

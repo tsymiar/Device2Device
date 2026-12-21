@@ -134,9 +134,12 @@ public class KLineView extends View {
     private float mHeaderHeight;
     private float mAxisTop;
 
-    /** 默认 / 最大 K 线槽宽，标记缩放也以默认槽宽为基准 */
+    /** 默认 K 线槽宽，标记缩放也以它为基准 */
     private static final float DEFAULT_SLOT_DP = 8f;
-    private static final float MAX_SLOT_DP = 40f;
+    /** 最大槽宽占屏幕宽度的比例：放大到单根 K 线占大部分视野 */
+    private static final float MAX_SLOT_RATIO = 0.75f;
+    /** 最小槽宽：亚像素级可一屏看完全部已加载 K 线 */
+    private static final float MIN_SLOT_DP = 0.45f;
     /** 每根K线占的宽度(px)，双指缩放改变；视窗由此推出可显示的根数 */
     private float mSlot;
     /** 亚像素拖动偏移，取值 (-slot, 0] */
@@ -250,7 +253,7 @@ public class KLineView extends View {
                 // 反解 mStart 使 xOf(anchor) ≈ focusX，锚点始终贴着手指
                 int anchor = mStart + (int) Math.floor(
                         (focusX - mMainRect.left - mScrollOffsetX) / mSlot);
-                mSlot = clamp(mSlot * detector.getScaleFactor(), minSlot(), dp(MAX_SLOT_DP));
+                mSlot = clamp(mSlot * detector.getScaleFactor(), minSlot(), maxSlot());
                 computeVisible();
                 float desired = anchor + 0.5f - (focusX - mMainRect.left) / mSlot;
                 mStart = (int) Math.floor(desired);
@@ -362,7 +365,7 @@ public class KLineView extends View {
         if (mLineMode == lineMode) return;
         mLineMode = lineMode;
         mRange = null;
-        mSlot = clamp(mSlot, minSlot(), dp(MAX_SLOT_DP));
+        mSlot = clamp(mSlot, minSlot(), maxSlot());
         mScrollOffsetX = 0f;
         computeVisible();
         clampStart();
@@ -386,6 +389,33 @@ public class KLineView extends View {
         if (mInterval.equals(next)) return;
         mInterval = next;
         mRange = null;
+        invalidate();
+    }
+
+    /** 以视窗中心为锚缩放：factor>1 放大，<1 缩小 */
+    public void zoom(float factor) {
+        if (factor <= 0 || mMainRect.width() <= 0 || mData.isEmpty()) return;
+        float centerX = (mMainRect.left + mMainRect.right) / 2f;
+        int anchor = mStart + Math.max(0, (int) Math.floor(
+                (centerX - mMainRect.left - mScrollOffsetX) / mSlot));
+        mSlot = clamp(mSlot * factor, minSlot(), maxSlot());
+        computeVisible();
+        float desired = anchor + 0.5f - (centerX - mMainRect.left) / mSlot;
+        mStart = (int) Math.floor(desired);
+        mScrollOffsetX = (mStart - desired) * mSlot;
+        clampStart();
+        if (mStart + mVisible >= mData.size()) mPendingTail = true;
+        invalidate();
+    }
+
+    /** 一屏放下全部已加载 K 线 */
+    public void fitAll() {
+        if (mData.isEmpty() || mMainRect.width() <= 0) return;
+        mSlot = clamp(mMainRect.width() / mData.size(), minSlot(), maxSlot());
+        mScrollOffsetX = 0f;
+        mPendingTail = true;
+        computeVisible();
+        clampStart();
         invalidate();
     }
 
@@ -558,7 +588,16 @@ public class KLineView extends View {
         super.onSizeChanged(w, h, oldw, oldh);
         mDensity = getResources().getDisplayMetrics().density;
         mScaledDensity = getResources().getDisplayMetrics().scaledDensity;
+        float oldMainW = mMainRect.width();
+        int oldVisible = mVisible;
         computeLayout();
+        float newMainW = mMainRect.width();
+        // 旋转/尺寸变化保持可见根数，而不是保持槽宽：横屏更宽时同步放大槽宽，
+        // 否则原有槽宽会把 K 线挤在左侧、右边留一大片空白。
+        if (oldMainW > 0 && newMainW > 0 && oldVisible > 0
+                && Math.abs(newMainW - oldMainW) > 1f) {
+            mSlot = clamp(mSlot * newMainW / oldMainW, minSlot(), maxSlot());
+        }
         computeVisible();
         clampStart();
     }
@@ -611,11 +650,17 @@ public class KLineView extends View {
     private void computeVisible() {
         float width = Math.max(0f, mMainRect.width());
         int count = mData.size();
+        // 全部 K 线都放进视窗还填不满时（横屏常见），把槽宽放大到铺满宽度，
+        // 避免右侧留一大片空白。
+        if (count > 0 && width > 0) {
+            float fit = width / count;
+            if (fit > mSlot && fit <= maxSlot()) mSlot = fit;
+        }
         float slot = Math.max(mSlot, 1f);
         float delta = Math.max(0f, -mScrollOffsetX / slot);   // 首根被左边缘切掉的比例，0~1
         int visible = mSlot <= 0 ? count
                 : (int) Math.floor(delta + width / slot - 0.5f) + 1;
-        visible = Math.min(count, Math.max(5, visible));
+        visible = Math.min(count, Math.max(1, visible));
         mVisible = visible;
         if (mPendingTail) {
             mStart = Math.max(0, count - visible);
@@ -631,11 +676,17 @@ public class KLineView extends View {
         mStart = clamped;
     }
 
-    /** 缩放下限：蜡烛 2dp，分时允许整日缩进同屏 */
+    /** 缩放下限：蜡烛可缩到亚像素，分时允许整日缩进同屏 */
     private float minSlot() {
-        if (!mLineMode) return dp(2);
+        if (!mLineMode) return dp(MIN_SLOT_DP);
         float fitAll = mData.isEmpty() ? dp(1) : mMainRect.width() / mData.size();
-        return Math.min(dp(1), Math.max(fitAll, dp(0.5f)));
+        return Math.min(dp(1), Math.max(fitAll, dp(0.2f)));
+    }
+
+    /** 缩放上限：屏幕宽度的 3/4 */
+    private float maxSlot() {
+        float w = getWidth() > 0 ? getWidth() : mMainRect.width();
+        return Math.max(dp(40f), w * MAX_SLOT_RATIO);
     }
 
     // ===== 绘制 =====
@@ -864,17 +915,18 @@ public class KLineView extends View {
         }
         float body = mVisible <= 240 ? 0.62f : (mVisible <= 600 ? 0.76f : 0.9f);
         float halfWidth = Math.max(0.6f, mSlot * body / 2f);
+        // 槽宽小于约 1.6dp 时实体会互相糊成一片，只画高低线（常见行情软件做法）
+        boolean thin = mSlot < dp(1.6f);
         mPaint.setStyle(Paint.Style.FILL);
+        mLinePaint.setStrokeWidth(thin ? 1f : Math.max(1f, halfWidth * 0.28f));
+        mLinePaint.setPathEffect(null);
         for (int i = mStart; i < mStart + mVisible && i < mData.size(); i++) {
             Quote q = mData.get(i);
             int color = q.isUp() ? mUp : mDown;
-            // 影线
             float cx = xOf(i);
             mLinePaint.setColor(color);
-            mLinePaint.setStrokeWidth(Math.max(1f, halfWidth * 0.28f));
-            mLinePaint.setPathEffect(null);
-            // 实体
             canvas.drawLine(cx, yOf(q.high, range), cx, yOf(q.low, range), mLinePaint);
+            if (thin) continue;
             float top = yOf(Math.max(q.open, q.close), range);
             float bottom = yOf(Math.min(q.open, q.close), range);
             mPaint.setColor(color);
@@ -1273,10 +1325,10 @@ public class KLineView extends View {
                 }
             }
         }
-        // 普通多空标记也按缩放抽稀：同类信号横向距离不足一个标签宽时，只保留较新的那个；
-        // 槽宽放大后 keepSpan 变小，显示数量自动恢复。九转「9」和 1~8 走各自的规则，不在这里抽稀。
+        // 普通多空标记按缩放抽稀：同类信号横向距离不足一个标签宽时只留较新的；
+        // 缩得越远 keepSpan 越大、标记越少，放大后自动恢复。九转走各自规则。
         boolean[][] thinOrdinary = null;
-        if (curveMode && visibleCount > 0) {
+        if (visibleCount > 0) {
             thinOrdinary = new boolean[MarkEngine.MK_COUNT][visibleCount];
             float slotForThin = Math.max(mSlot, 0.5f);
             for (int k = 2; k < MarkEngine.MK_COUNT; k++) {
@@ -1295,6 +1347,8 @@ public class KLineView extends View {
                 }
             }
         }
+        // 密集视图：K 线旁只保留三角/圆点，文字放到选中 K 线的详情浮窗里
+        boolean denseMarks = mSlot < dp(4f);
         List<float[]> allPlaced = new ArrayList<>();    // 每项同时保存三角与文字框，作为整体避让
         for (int i = mStart; i < mStart + mVisible && i < mData.size(); i++) {
             int n = i - mStart;
@@ -1359,7 +1413,7 @@ public class KLineView extends View {
                     drawNineBarDots(canvas, i, bull, range, color, scale);
                 }
                 drawMarkGlyph(canvas, markX, cx, textX, anchorY, y, textBaseline,
-                        bull, k, color, curveMode, scale, null);
+                        bull, k, color, curveMode, scale, denseMarks ? "" : null);
                 // 末两位保存实际三角尺寸，供后续标记避让时还原其碰撞盒。
                 float[] placedMark = new float[]{markX, y, bull ? 1f : 0f,
                         textX, textX + textWidth, textBaseline, groupTriH, groupTriHalf};
@@ -1396,7 +1450,7 @@ public class KLineView extends View {
                 textX = group[3];
                 drawMarkGlyph(canvas, markX, cx, textX, anchorY, y, textBaseline,
                         bull, kind, markColor(kind), curveMode, scale,
-                        String.valueOf(nineDigit[n]));
+                        denseMarks ? "" : String.valueOf(nineDigit[n]));
                 allPlaced.add(new float[]{markX, y, bull ? 1f : 0f,
                         textX, textX + textWidth, textBaseline, 0f, 0f});
                 pruneMarks(allPlaced, cx - gapX);
@@ -1635,9 +1689,9 @@ public class KLineView extends View {
     }
 
     /** 红/绿各按指标做小幅色相偏移：暖色系=看涨、冷色系=看跌，同色系内再分指标 */
-    private static final float[] MARK_HUE_OFFSETS = {0f, 14f, -14f, 28f, -28f, 42f, -42f, 56f};
+    private static final float[] MARK_HUE_OFFSETS = {0f, 14f, -14f, 28f, -28f, 42f, -42f, 56f, -56f};
 
-    /** 0 九转 / 1 RSI / 2 MACD / 3 KDJ / 4 均线 / 5 布林 / 6 CCI / 7 放量 */
+    /** 0 九转 / 1 RSI / 2 MACD / 3 KDJ / 4 均线 / 5 布林 / 6 CCI / 7 放量 / 8 星线 */
     public static int indicatorGroup(int kind) {
         switch (kind) {
             case MarkEngine.MK_NINE_BUY:
@@ -1648,12 +1702,16 @@ public class KLineView extends View {
                 return 1;
             case MarkEngine.MK_MACD_GOLD:
             case MarkEngine.MK_MACD_DEAD:
+            case MarkEngine.MK_MACD_BULL_DIV:
+            case MarkEngine.MK_MACD_BEAR_DIV:
                 return 2;
             case MarkEngine.MK_KDJ_GOLD:
             case MarkEngine.MK_KDJ_DEAD:
                 return 3;
             case MarkEngine.MK_MA_GOLD:
             case MarkEngine.MK_MA_DEAD:
+            case MarkEngine.MK_MA_BULL_ALIGN:
+            case MarkEngine.MK_MA_BEAR_ALIGN:
                 return 4;
             case MarkEngine.MK_BOLL_BREAK:
             case MarkEngine.MK_BOLL_DROP:
@@ -1664,6 +1722,9 @@ public class KLineView extends View {
             case MarkEngine.MK_VOL_UP:
             case MarkEngine.MK_VOL_DOWN:
                 return 7;
+            case MarkEngine.MK_STAR_BUY:
+            case MarkEngine.MK_STAR_SELL:
+                return 8;
             default:
                 return 0;
         }
@@ -2104,6 +2165,16 @@ public class KLineView extends View {
             indicatorRow = rows.size();
             rows.add(indicator.toString());
         }
+        // 密集视图：该根 K 线的标记用彩色短标签放到浮窗右上角
+        List<ValueSpan> markSpans = null;
+        if (mSlot < dp(4f) && mMarks != null && mSelected < mMarks.length) {
+            int bits = mMarks[mSelected] & mEnabledMarks;
+            for (int k = 0; k < MarkEngine.MK_COUNT && (markSpans == null || markSpans.size() < 4); k++) {
+                if ((bits & (1 << k)) == 0) continue;
+                if (markSpans == null) markSpans = new ArrayList<>();
+                markSpans.add(new ValueSpan(MarkEngine.MK_TEXT[k], markColor(k)));
+            }
+        }
         // 市值/流通/市盈/换手按选中根换算，取不到的项显示 -
         if (mLineMode && mPrevClose > 0f && mSelected < mData.size()) {
             rows.add("均价 " + fmt(mClosePrefix[mSelected + 1] / (mSelected + 1)));
@@ -2125,6 +2196,11 @@ public class KLineView extends View {
         mTextPaint.setTextSize(textSize);
         float textW = 0f;
         for (String line : lines) textW = Math.max(textW, mTextPaint.measureText(line));
+        float marksW = 0f;
+        if (markSpans != null) {
+            for (ValueSpan span : markSpans) marksW = Math.max(marksW, mTextPaint.measureText(span.text));
+            textW += dp(8) + marksW;   // 右上角竖排标签留出整列宽度
+        }
         float boxW = Math.min(textW + pad * 2, Math.min(getWidth() - dp(16), dp(240)));
         float boxH = pad * 2 + lineH * lines.length;
 
@@ -2158,6 +2234,15 @@ public class KLineView extends View {
             mTextPaint.setColor(i == 0 ? mTooltipTextDim : (i == lines.length - 1
                     ? changeColor(pct) : mTooltipText));
             canvas.drawText(lines[i], boxX + pad, baseline, mTextPaint);
+        }
+        if (markSpans != null) {
+            float right = boxX + boxW - pad;
+            float markY = boxY + pad + sp(11);
+            for (ValueSpan span : markSpans) {
+                mTextPaint.setColor(span.color);
+                canvas.drawText(span.text, right - mTextPaint.measureText(span.text), markY, mTextPaint);
+                markY += lineH;
+            }
         }
         canvas.restoreToCount(save);
     }
