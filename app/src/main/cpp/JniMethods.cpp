@@ -1364,10 +1364,10 @@ JNIEXPORT jint JNICALL CPP_FUNC_NETWORK(sendLanMessage)(JNIEnv* env, jclass,
     std::lock_guard<std::mutex> lock(g_lanMutex);
     if (!LanMessenger::instance().isRunning()) {
         return -2;
-    // sendText() 只入队 + 发一条 SENDING 事件，publish 由 LanMessenger 自己的发送线程做，
+    // sendChatText() 只入队 + 发一条 SENDING 事件，publish 由 LanMessenger 自己的发送线程做，
     // 所以这里不会卡住调用方
     }
-    return LanMessenger::instance().sendText(address, port, body);
+    return LanMessenger::instance().sendChatText(address, port, body);
 }
 
 JNIEXPORT jint JNICALL CPP_FUNC_NETWORK(sendLanImage)(JNIEnv* env, jclass,

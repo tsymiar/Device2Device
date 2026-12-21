@@ -83,25 +83,31 @@ long long LanMessenger::nowMs()
     return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
-std::string LanMessenger::sanitize(const std::string& in)
+std::string LanMessenger::sanitize(const std::string& in, size_t maxBytes, bool keepNewlines)
 {
     std::string out;
     out.reserve(in.size());
     for (size_t i = 0; i < in.size(); ++i) {
         unsigned char c = (unsigned char)in[i];
-        if (c == '\n' || c == '\r' || c == '|') {
-            out.push_back(' ');   // separators and newlines would break the packet, map them to a space
+        if (c == '|') {
+            out.push_back(' ');   // separator would break the field layout
+        } else if (c == '\n' || c == '\r') {
+            if (keepNewlines) {
+                out.push_back((char)c);
+            } else {
+                out.push_back(' ');
+            }
         } else {
             out.push_back((char)c);
         }
     }
     // Trim on a UTF-8 boundary: cutting by byte would split a multi-byte character into garbage
-    if ((int)out.size() > LAN_MAX_TEXT) {
-        int end = LAN_MAX_TEXT;
+    if (out.size() > maxBytes) {
+        size_t end = maxBytes;
         while (end > 0 && ((unsigned char)out[end] & 0xC0) == 0x80) {
             --end;
         }
-        out = out.substr(0, end);
+        out.resize(end);
     }
     return out;
 }
@@ -137,7 +143,7 @@ int LanMessenger::start(const std::string& name, const std::string& selfIp, int 
     if (m_running.load()) {
         return 1;
     }
-    m_name = sanitize(name.empty() ? "Device2Device" : name);
+    m_name = sanitize(name.empty() ? "Device2Device" : name, LAN_MAX_TEXT);
     m_selfIp = selfIp;
     m_port = port > 0 ? port : LAN_CHAT_PORT;
     // Self id: used to filter out our own announcements (a socket receives what it sends)
@@ -262,7 +268,7 @@ void LanMessenger::pushEvent(int type, const std::string& text)
 void LanMessenger::announceOnce()
 {
     std::string payload = std::string(kAnnounce) + "|" + m_selfId + "|"
-                          + sanitize(m_name) + "|" + std::to_string(m_port);
+                          + sanitize(m_name, LAN_MAX_TEXT) + "|" + std::to_string(m_port);
     // Global broadcast plus this machine's /24 broadcast: some networks block 255.255.255.255,
     // so sending both reaches more peers
     m_discovery.sendTo("255.255.255.255", m_discoveryPort.load(),
@@ -313,7 +319,7 @@ void LanMessenger::replyOnce(const std::string& ip)
         return;
     }
     std::string payload = std::string(kReply) + "|" + m_selfId + "|"
-                          + sanitize(m_name) + "|" + std::to_string(m_port);
+                          + sanitize(m_name, LAN_MAX_TEXT) + "|" + std::to_string(m_port);
     m_discovery.sendTo(ip.c_str(), m_discoveryPort.load(), payload.data(), payload.size());
 }
 
@@ -796,12 +802,12 @@ unsigned long long LanMessenger::enqueue(char type, const std::string& ip, int p
     return id;
 }
 
-int LanMessenger::sendText(const std::string& ip, int port, const std::string& text)
+int LanMessenger::sendChatText(const std::string& ip, int port, const std::string& text)
 {
     if (ip.empty() || port <= 0) {
         return -1;
     }
-    std::string body = sanitize(text);
+    std::string body = sanitize(text, LAN_MAX_CHAT_TEXT, true);
     if (body.empty()) {
         return -1;
     }

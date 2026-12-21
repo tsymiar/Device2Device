@@ -1,6 +1,7 @@
 #pragma once
 #include <atomic>
 #include <condition_variable>
+#include <cstddef>
 #include <deque>
 #include <map>
 #include <mutex>
@@ -49,6 +50,8 @@
 #define LAN_CHUNK_BODY (32 * 1024)
 /** Sanity cap on how many pieces one message may be split into */
 #define LAN_MAX_FRAGS 64
+/** Max chat text the fragment protocol can carry; device names keep the smaller LAN_MAX_TEXT */
+#define LAN_MAX_CHAT_TEXT (LAN_CHUNK_BODY * LAN_MAX_FRAGS)
 /** How long a half-reassembled message is kept before it is thrown away */
 #define LAN_FRAG_TIMEOUT_MS 30000
 
@@ -148,8 +151,8 @@ public:
     /** Announce once more right away and re-push the whole peer table (the Java side clears
         first, then adds entries one by one) */
     void refresh();
-    /** Send one text message to a peer: queued here, handed to KCP by sendLoop() */
-    int sendText(const std::string& ip, int port, const std::string& text);
+    /** Queue a chat text message to a peer */
+    int sendChatText(const std::string& ip, int port, const std::string& text);
     /** Send one image, already encoded to base64 by the caller */
     int sendImage(const std::string& ip, int port, const std::string& base64);
     /** Queue a base64 AAC voice memo to a peer (same size cap as images) */
@@ -166,7 +169,7 @@ private:
     /**
      * Drains the outbox and services the pending list.
      *
-     * Sending lives here rather than in sendText(): a big image is split into pieces and
+     * Sending lives here rather than in sendChatText(): a big image is split into pieces and
      * each one goes through ikcp_send(), so keeping it off the caller's thread keeps the UI
      * smooth however large the message is.
      */
@@ -227,8 +230,9 @@ private:
         const std::string& body);
 
     static long long nowMs();
-    /** Delimiters and newlines cannot appear in a packet, so they are replaced */
-    static std::string sanitize(const std::string& in);
+    /** Replaces delimiters and trims at maxBytes; chat bodies also keep line breaks */
+    static std::string sanitize(const std::string& in, size_t maxBytes,
+                                bool keepNewlines = false);
 
     std::atomic<bool> m_running;
     std::string m_name;
@@ -258,7 +262,7 @@ private:
     /** key = "ip:port" */
     std::map<std::string, LanPeer> m_peers;
 
-    /** Outbox: sendText() only appends here, sendLoop() does the blocking work */
+    /** Outbox: sendChatText() appends, sendLoop() does the work */
     std::mutex m_outMutex;
     std::condition_variable m_outCv;
     std::deque<LanOutgoing> m_outbox;
