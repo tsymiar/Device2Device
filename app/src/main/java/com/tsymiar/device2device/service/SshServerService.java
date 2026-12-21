@@ -157,7 +157,9 @@ public class SshServerService extends Service {
             root = getFilesDir();
         }
         if (!root.exists() && !root.mkdirs()) {
-            Log.w(TAG, "root dir unavailable: " + root);
+            String reason = "SSH root dir unavailable: " + root;
+            Log.w(TAG, reason);
+            SelectActivity.serviceLog(getApplicationContext(), reason);
         }
 
         // Android 12+ 要求 startForegroundService() 之后 5 秒内调用 startForeground()，
@@ -277,7 +279,9 @@ public class SshServerService extends Service {
                 wakeLock.acquire();
             }
         } catch (Exception e) {
-            Log.w(TAG, "acquire wake lock failed: " + e.getMessage());
+            String reason = "WakeLock acquire failed: " + e.getMessage();
+            Log.w(TAG, reason);
+            SelectActivity.serviceLog(getApplicationContext(), reason);
         }
         try {
             if (wifiLock == null) {
@@ -291,7 +295,9 @@ public class SshServerService extends Service {
                 wifiLock.acquire();
             }
         } catch (Exception e) {
-            Log.w(TAG, "acquire wifi lock failed: " + e.getMessage());
+            String reason = "WiFi lock acquire failed: " + e.getMessage();
+            Log.w(TAG, reason);
+            SelectActivity.serviceLog(getApplicationContext(), reason);
         }
     }
 

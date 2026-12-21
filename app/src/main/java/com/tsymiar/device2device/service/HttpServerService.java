@@ -40,6 +40,7 @@ public class HttpServerService extends Service {
     public static final String ACTION_STATE = "com.tsymiar.device2device.http.ACTION_STATE";
     public static final String EXTRA_TREE_URI = "tree_uri";
     public static final String EXTRA_STATE = "state";
+    public static final String EXTRA_REASON = "reason";
     public static final String STATE_STARTED = "started";
     public static final String STATE_STOPPED = "stopped";
     public static final String STATE_FAILED = "failed";
@@ -112,7 +113,9 @@ public class HttpServerService extends Service {
                     .getString(PREFS_TREE_URI, null);
         }
         if (uriStr == null) {
-            Log.w(TAG, "no tree uri, http service will stop");
+            String reason = "No shared directory configured, HTTP service stopping";
+            Log.w(TAG, reason);
+            SelectActivity.serviceLog(getApplicationContext(), reason);
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -141,12 +144,14 @@ public class HttpServerService extends Service {
             Log.i(TAG, "HTTP 文件服务已启动: " + url + " 根目录: " + sFolder);
             broadcastState(STATE_STARTED);
         } else {
-            String reason = "start failed: treeUri=" + treeUri + ", url=" + url;
+            String reason = "Start failed: directory " + treeUri
+                    + " unavailable or port " + HTTP_PORT + " in use";
             Log.e(TAG, reason);
+            SelectActivity.serviceLog(getApplicationContext(), reason);
             sRunning = false;
             sAccessUrl = "";
             sFolder = "";
-            broadcastState(STATE_FAILED);
+            broadcastState(STATE_FAILED, reason);
             stopSelf();
         }
     }
@@ -224,7 +229,9 @@ public class HttpServerService extends Service {
                 wakeLock.acquire();
             }
         } catch (Exception e) {
-            Log.w(TAG, "acquire wake lock failed: " + e.getMessage());
+            String reason = "WakeLock acquire failed: " + e.getMessage();
+            Log.w(TAG, reason);
+            SelectActivity.serviceLog(getApplicationContext(), reason);
         }
         try {
             if (wifiLock == null) {
@@ -238,7 +245,9 @@ public class HttpServerService extends Service {
                 wifiLock.acquire();
             }
         } catch (Exception e) {
-            Log.w(TAG, "acquire wifi lock failed: " + e.getMessage());
+            String reason = "WiFi lock acquire failed: " + e.getMessage();
+            Log.w(TAG, reason);
+            SelectActivity.serviceLog(getApplicationContext(), reason);
         }
     }
 
@@ -260,11 +269,18 @@ public class HttpServerService extends Service {
     }
 
     private void broadcastState(String state) {
+        broadcastState(state, null);
+    }
+
+    private void broadcastState(String state, String reason) {
         Intent intent = new Intent(ACTION_STATE)
                 .setPackage(getPackageName())
                 .putExtra(EXTRA_STATE, state);
-        if (STATE_FAILED.equals(state)) {
-            intent.putExtra("reason", "端口被占用或目录无权访问");
+        if ((reason == null || reason.isEmpty()) && STATE_FAILED.equals(state)) {
+            reason = "Port in use or directory not accessible";
+        }
+        if (reason != null && !reason.isEmpty()) {
+            intent.putExtra(EXTRA_REASON, reason);
         }
         sendBroadcast(intent);
     }

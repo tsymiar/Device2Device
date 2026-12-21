@@ -114,6 +114,18 @@ public class SelectActivity extends AppCompatActivity implements EventHandle,
     private final java.util.List<String> mKcpStatusLog = new java.util.ArrayList<>();
     /** 文件传输后台运行时打到 txt_hint 的滚动日志（对话框关着时唯一可见的出口） */
     private final java.util.List<String> mFileMsgHintLog = new java.util.ArrayList<>();
+
+    /** 后台服务把关键状态/异常上屏到状态卡片的本地广播 */
+    public static final String ACTION_SERVICE_LOG = "com.tsymiar.device2device.SERVICE_LOG";
+    public static final String EXTRA_SERVICE_LOG = "log";
+
+    /** 服务在往 Logcat 写日志的同时调它，把必要信息送到底部状态卡片（Activity 在前台时可见） */
+    public static void serviceLog(Context context, String line) {
+        if (context == null || line == null || line.isEmpty()) return;
+        Intent i = new Intent(ACTION_SERVICE_LOG).setPackage(context.getPackageName())
+                .putExtra(EXTRA_SERVICE_LOG, line);
+        context.sendBroadcast(i);
+    }
     /** 通知栏接收进度展示的文件名（RECEIVE_START 时记录，常规进度消息不带文件名） */
     private String mReceivingFile;
     private boolean mKcpServerStart = false;
@@ -480,6 +492,7 @@ public class SelectActivity extends AppCompatActivity implements EventHandle,
         intentFilter.addAction(HttpServerService.ACTION_STATE);
         intentFilter.addAction(SshServerService.ACTION_STATE);
         intentFilter.addAction(FileMsgServerService.ACTION_STATE);
+        intentFilter.addAction(ACTION_SERVICE_LOG);
         this.registerReceiver(mBroadcastReceiverClass, intentFilter);
 
         setServiceConnection(new ServiceConnection() {
@@ -731,6 +744,10 @@ public class SelectActivity extends AppCompatActivity implements EventHandle,
         @Override
         public void onReceive(Context context, Intent intent) {
             String action = intent.getAction();
+            if (ACTION_SERVICE_LOG.equals(action)) {
+                appendFileMsgHint(intent.getStringExtra(EXTRA_SERVICE_LOG));
+                return;
+            }
             if (HttpServerService.ACTION_STATE.equals(action)) {
                 String state = intent.getStringExtra(HttpServerService.EXTRA_STATE);
                 TextView tvStatus = findViewById(R.id.txt_status);
@@ -741,8 +758,13 @@ public class SelectActivity extends AppCompatActivity implements EventHandle,
                     showHttpState();
                 } else if (HttpServerService.STATE_FAILED.equals(state)) {
                     tvStatus.setText(R.string.http_start_failed);
+                    String reason = intent.getStringExtra(HttpServerService.EXTRA_REASON);
+                    if (!TextUtils.isEmpty(reason)) {
+                        appendFileMsgHint("HTTP start failed: " + reason);
+                    }
                     Toast.makeText(SelectActivity.this,
-                            "HTTP 服务启动失败：端口被占用或目录无权访问", Toast.LENGTH_SHORT).show();
+                            "HTTP service start failed: port in use or directory not accessible",
+                            Toast.LENGTH_SHORT).show();
                 } else if (HttpServerService.STATE_STOPPED.equals(state)) {
                     tvStatus.setText(R.string.http_stopped);
                     showHttpState();
@@ -781,7 +803,8 @@ public class SelectActivity extends AppCompatActivity implements EventHandle,
                             + FileMsgServerService.getEndpoint(SelectActivity.this));
                 } else if (FileMsgServerService.STATE_FAILED.equals(state)) {
                     String reason = intent.getStringExtra(FileMsgServerService.EXTRA_REASON);
-                    appendFileMsgHint("文件接收服务启动失败：" + (reason == null ? "未知原因" : reason));
+                    appendFileMsgHint("File receive service start failed: "
+                            + (reason == null ? "unknown reason" : reason));
                 } else if (FileMsgServerService.STATE_STOPPED.equals(state)) {
                     appendFileMsgHint("文件接收服务已停止");
                 }
