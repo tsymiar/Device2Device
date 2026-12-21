@@ -9,8 +9,12 @@ android {
         // Android 到 8.0(API 26) 才提供该包；引入后方法数也会超单 dex 上限，故开 multidex
         minSdkVersion 26 // 21 // Cannot fit requested classes in a single dex file
         multiDexEnabled true
+        // targetSdk 必须 <= 28：Android 10+ 对 targetSdk>=29 的进程套用 W^X 策略
+        // （SELinux 域 untrusted_app_29/30 禁止 execve app 私有目录下的文件），
+        // 沙箱 proot 从 filesDir 执行会报 error=13 Permission denied。
+        // targetSdk 28 映射到 untrusted_app_27，允许执行 app_data_file（Termux 同款做法）。
         //noinspection ExpiredTargetSdkVersion
-        targetSdkVersion 31
+        targetSdkVersion 28
         versionCode 1
         versionName "1.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"

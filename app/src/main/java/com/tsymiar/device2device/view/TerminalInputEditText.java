@@ -78,7 +78,7 @@ public class TerminalInputEditText extends AppCompatAutoCompleteTextView {
     }
 
     /** 统一的回车入口：300ms 内的重复回车意图只发一次，避免命令执行两遍 */
-    private void fireEnter() {
+    public void fireEnter() {
         long now = SystemClock.elapsedRealtime();
         if (now - mLastEnterMs < ENTER_DEDUPE_MS) {
             keepEmpty();
@@ -113,6 +113,57 @@ public class TerminalInputEditText extends AppCompatAutoCompleteTextView {
         });
     }
 
+    /** 外部粘贴：复用输入法提交路径 */
+    public void paste(String text) {
+        if (text == null || text.length() == 0) {
+            return;
+        }
+        deliverText(text);
+        keepEmpty();
+    }
+
+    /** 文本统一入口：处理换行后透传 */
+    private void deliverText(String s) {
+        if (mSink == null || s == null || s.length() == 0) {
+            return;
+        }
+        int newlines = 0;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == '\n' || c == '\r') {
+                newlines++;
+            }
+        }
+        if (newlines == 0) {
+            mSink.onText(s);
+            return;
+        }
+        int contentEnd = s.length();
+        while (contentEnd > 0
+                && (s.charAt(contentEnd - 1) == '\n'
+                || s.charAt(contentEnd - 1) == '\r')) {
+            contentEnd--;
+        }
+        int trailing = s.length() - contentEnd;
+        int inner = 0;
+        for (int i = 0; i < contentEnd; i++) {
+            char c = s.charAt(i);
+            if (c == '\n' || c == '\r') {
+                inner++;
+            }
+        }
+        if (inner == 0 && trailing == 1) {
+            // 行尾单个换行转成回车
+            if (contentEnd > 0) {
+                mSink.onText(s.substring(0, contentEnd));
+            }
+            fireEnter();
+        } else {
+            // 多行原样透传
+            mSink.onText(s);
+        }
+    }
+
     private final class TerminalInputConnection extends InputConnectionWrapper {
         TerminalInputConnection(InputConnection target) {
             super(target, true);
@@ -120,45 +171,7 @@ public class TerminalInputEditText extends AppCompatAutoCompleteTextView {
 
         @Override
         public boolean commitText(CharSequence text, int newCursorPosition) {
-            if (mSink != null && text != null && text.length() > 0) {
-                String s = text.toString();
-                int newlines = 0;
-                for (int i = 0; i < s.length(); i++) {
-                    char c = s.charAt(i);
-                    if (c == '\n' || c == '\r') {
-                        newlines++;
-                    }
-                }
-                if (newlines == 0) {
-                    mSink.onText(s);
-                } else {
-                    // 统计末尾连续的换行符数量，以及中间是否还有换行
-                    int contentEnd = s.length();
-                    while (contentEnd > 0
-                            && (s.charAt(contentEnd - 1) == '\n'
-                            || s.charAt(contentEnd - 1) == '\r')) {
-                        contentEnd--;
-                    }
-                    int trailing = s.length() - contentEnd;
-                    int inner = 0;
-                    for (int i = 0; i < contentEnd; i++) {
-                        char c = s.charAt(i);
-                        if (c == '\n' || c == '\r') {
-                            inner++;
-                        }
-                    }
-                    if (inner == 0 && trailing == 1) {
-                        // 单行正文 + 行尾一个换行：输入法把回车当文本提交，转成一次回车
-                        if (contentEnd > 0) {
-                            mSink.onText(s.substring(0, contentEnd));
-                        }
-                        fireEnter();
-                    } else {
-                        // 多行粘贴：保留换行原样透传，由服务端逐行执行
-                        mSink.onText(s);
-                    }
-                }
-            }
+            deliverText(text == null ? null : text.toString());
             keepEmpty();
             return true;
         }

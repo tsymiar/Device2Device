@@ -10,6 +10,7 @@
 
     <!-- 连接配置（可折叠，紧凑） -->
     <LinearLayout
+        android:id="@+id/conn_panel"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
@@ -106,6 +107,21 @@
                     android:hint="@string/ssh_client_password"
                     android:inputType="textPassword"
                     android:textSize="12sp" />
+                <TextView
+                    android:id="@+id/btn_pass_toggle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="4dp"
+                    android:background="?android:attr/selectableItemBackground"
+                    android:clickable="true"
+                    android:focusable="false"
+                    android:gravity="center_vertical"
+                    android:minHeight="36dp"
+                    android:paddingStart="6dp"
+                    android:paddingEnd="6dp"
+                    android:text="@string/ssh_password_show"
+                    android:textColor="@color/ui_accent"
+                    android:textSize="11sp" />
             </LinearLayout>
 
             <com.google.android.material.button.MaterialButton
@@ -132,6 +148,7 @@
 
     <!-- 终端区：ScrollView + 右下角悬浮发送键 -->
     <FrameLayout
+        android:id="@+id/fl_terminal"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
@@ -154,22 +171,44 @@
                     android:textColor="@color/ssh_output_text"
                     android:textSize="12sp"
                     android:typeface="monospace" />
-
-                <!-- 终端输入捕获框：本身完全透明，只负责接键盘并把每个字符实时转发给服务端，
-                     输入内容由服务端 PTY 回显到上面的 tv_output。保留极小高度以便聚焦。 -->
-                <com.tsymiar.device2device.view.TerminalInputEditText
-                    android:id="@+id/et_cmd"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:background="@null"
-                    android:textColor="@android:color/transparent"
-                    android:textCursorDrawable="@null"
-                    android:textSize="1sp"
-                    android:enabled="false"
-                    android:imeOptions="actionSend"
-                    android:inputType="text" />
             </LinearLayout>
         </ScrollView>
+
+        <!-- 透明输入捕获框：放在 ScrollView 外，避免输入时自动滚动造成闪动 -->
+        <com.tsymiar.device2device.view.TerminalInputEditText
+            android:id="@+id/et_cmd"
+            android:layout_width="1dp"
+            android:layout_height="1dp"
+            android:layout_gravity="bottom|start"
+            android:background="@null"
+            android:textColor="@android:color/transparent"
+            android:textCursorDrawable="@null"
+            android:textSize="1sp"
+            android:enabled="false"
+            android:imeOptions="actionSend"
+            android:inputType="text" />
+
+        <!-- 实时命令/脚本联想条：输入前缀匹配时浮在终端底部，点击即可替换当前行 -->
+        <HorizontalScrollView
+            android:id="@+id/hs_suggestions"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom"
+            android:layout_marginStart="4dp"
+            android:layout_marginEnd="4dp"
+            android:layout_marginBottom="62dp"
+            android:background="@drawable/bg_ssh_suggestion"
+            android:clickable="true"
+            android:elevation="6dp"
+            android:scrollbars="none"
+            android:visibility="gone">
+            <LinearLayout
+                android:id="@+id/ll_suggestions"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:padding="3dp" />
+        </HorizontalScrollView>
 
         <!-- 浮在终端右下角的发送键：长按隐藏 -->
         <FrameLayout
@@ -204,6 +243,7 @@
 
     <!-- 命令输入区：控制键在上，输入框+发送在下 -->
     <LinearLayout
+        android:id="@+id/cmd_panel"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
@@ -231,6 +271,11 @@
                 <!-- 历史回溯 -->
                 <Button android:id="@+id/key_up" style="@style/CtrlKeyMini" android:text="↑" />
                 <Button android:id="@+id/key_down" style="@style/CtrlKeyMini" android:text="↓" />
+                <!-- 常用字符：路径切换与历史命令 -->
+                <Button android:id="@+id/key_dot" style="@style/CtrlKeyMini" android:text="." />
+                <Button android:id="@+id/key_slash" style="@style/CtrlKeyMini" android:text="/" />
+                <Button android:id="@+id/key_tilde" style="@style/CtrlKeyMini" android:text="~" />
+                <Button android:id="@+id/key_minus" style="@style/CtrlKeyMini" android:text="-" />
                 <!-- 显示与清理 -->
                 <Button android:id="@+id/key_keyboard" style="@style/CtrlKeyMini" android:text="键盘" />
                 <Button android:id="@+id/key_font_minus" style="@style/CtrlKeyMini" android:text="A-" />

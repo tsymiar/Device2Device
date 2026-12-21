@@ -66,13 +66,34 @@
                 android:textSize="12sp" />
         </RadioGroup>
 
-        <EditText
-            android:id="@+id/et_ssh_password"
+        <LinearLayout
+            android:id="@+id/row_ssh_password"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:hint="@string/ssh_client_password"
-            android:inputType="textPassword"
-            android:textSize="13sp" />
+            android:orientation="horizontal">
+            <EditText
+                android:id="@+id/et_ssh_password"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:hint="@string/ssh_client_password"
+                android:inputType="textPassword"
+                android:textSize="13sp" />
+            <TextView
+                android:id="@+id/btn_ssh_password_toggle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="4dp"
+                android:clickable="true"
+                android:focusable="false"
+                android:gravity="center_vertical"
+                android:minHeight="36dp"
+                android:paddingStart="6dp"
+                android:paddingEnd="6dp"
+                android:text="@string/ssh_password_show"
+                android:textColor="@color/ui_accent"
+                android:textSize="11sp" />
+        </LinearLayout>
 
         <LinearLayout
             android:id="@+id/ssh_key_area"

@@ -1,6 +1,7 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
 
     <string name="app_name">飞梭</string>
+    <string name="common_connected">已连接</string>
 
     <string-array name="types">
         <item>None</item>
@@ -47,7 +48,6 @@
     <string name="file_msg_discover_toggle">Discover on LAN</string>
     <string name="file_msg_discover_empty">未发现设备 · 请对方开启广播，并与本机处于同一网段</string>
     <string name="file_msg_peer_connect">连接 ›</string>
-    <string name="file_msg_peer_connected">已连接</string>
     <string name="file_msg_peer_port_label">端口 %1$s</string>
     <string name="file_msg_share_pick">选择设备分享</string>
     <string name="file_msg_share_waiting">监听中，等待对端广播…</string>
@@ -323,6 +323,7 @@
 
     <string name="ssh_sessions">SSH 会话</string>
     <string name="ssh_session_new">＋ 新建会话</string>
+    <string name="ssh_session_clipboard_filled">已自动填充连接信息</string>
     <string name="ssh_session_hint">点击会话直接连接，长按可编辑或删除。密钥与主机指纹仅保存在本机。</string>
     <string name="ssh_session_empty">点「新建会话」添加，或「临时连接」直接连一次。</string>
     <string name="ssh_session_name">会话名称（可选）</string>
@@ -379,6 +380,15 @@
     <string name="ssh_theme_prefix">终端主题：%1$s</string>
     <string name="ssh_hostkey_changed">⚠ 主机密钥变更</string>
     <string name="ssh_cleared_history">已清空命令历史</string>
+    <string name="ssh_password_show">显示</string>
+    <string name="ssh_password_hide">隐藏</string>
+    <string name="ssh_terminal_copy">复制</string>
+    <string name="ssh_terminal_paste">粘贴</string>
+    <string name="ssh_copy_title">终端输出（长按文本可选择）</string>
+    <string name="ssh_copy_all">复制全部</string>
+    <string name="ssh_copied">已复制到剪贴板</string>
+    <string name="ssh_copy_empty">终端暂无输出可复制</string>
+    <string name="ssh_paste_empty">剪贴板为空</string>
     <string name="select_item">select item</string>
     <string name="bt_connect_failed_create">无法创建蓝牙连接</string>
     <string name="bt_connecting">连接中：\n%1$s</string>
@@ -482,6 +492,7 @@
     <string name="lan_send_to">发给 %1$s  %2$s:%3$d</string>
     <string name="game_deduce">推演 ▶</string>
     <string name="ssh_conn_status">会话：%1$s%2$s</string>
+    <string name="ssh_connecting">正在连接…</string>
     <string name="ssh_temp_connection">临时连接</string>
     <string name="ssh_fingerprint_suffix">  ·  指纹 %1$s…</string>
     <string name="null_text">NULL</string>

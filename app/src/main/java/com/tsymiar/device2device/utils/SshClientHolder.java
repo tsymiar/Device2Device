@@ -54,6 +54,13 @@ public final class SshClientHolder {
         listener = l;
     }
 
+    /** 只移除自己设置的监听，避免旋转时旧 Activity 误清新实例的监听 */
+    public synchronized void removeListener(SshClientCore.OutputListener l) {
+        if (listener == l) {
+            listener = null;
+        }
+    }
+
     public synchronized void setSession(String id, String name) {
         sessionId = id == null ? "" : id;
         sessionName = name == null ? "" : name;

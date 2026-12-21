@@ -57,6 +57,8 @@ add_library( # Sets the name of the library.
         # 视频渲染直接编进 jniComm：做成静态库的话，里面的 JNI 符号没人引用，
         # 链接时整个 object 会被丢掉，运行时就是 UnsatisfiedLinkError
         codec/NativeCodec.cpp
+        # 沙箱 PTY（给 python3 等交互命令提供 tty），见 sandbox/PtyJni.cpp
+        sandbox/PtyJni.cpp
         JniMethods.cpp)
 
 set(LIBS_DIR ${CMAKE_SOURCE_DIR}/../../../libs)
