@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+    <!-- 标题栏右侧的三横菜单：文件浏览器等入口都收在这里 -->
+    <item
+        android:id="@+id/action_more"
+        android:icon="@drawable/ic_toolbar_menu"
+        android:title="@string/more_actions"
+        app:showAsAction="always" />
+</menu>

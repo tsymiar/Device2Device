@@ -16,6 +16,26 @@
         <item name="android:textStyle">bold</item>
     </style>
 
+    <!-- 文件浏览器：Material 组件（FAB / MaterialButton）要求 MaterialComponents 主题，
+         同时沿用应用本身的品牌色与日夜间切换 -->
+    <!--
+      文件浏览器以「半屏侧边菜单」的形态出现：窗口透明贴右边，
+      宽度在 Activity 里按屏幕比例设置（见 FileBrowserActivity.applyPanelWindow）。
+    -->
+    <style name="FileBrowserPanelTheme" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/colorPrimary</item>
+        <item name="colorPrimaryDark">@color/colorPrimaryDark</item>
+        <item name="colorAccent">@color/colorAccent</item>
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowAnimationStyle">@style/Animation.FileBrowserPanel</item>
+    </style>
+
+    <style name="Animation.FileBrowserPanel" parent="@android:style/Animation">
+        <item name="android:windowEnterAnimation">@anim/panel_slide_in</item>
+        <item name="android:windowExitAnimation">@anim/panel_slide_out</item>
+    </style>
+
     <style name="BluetoothDialog" parent="Theme.MaterialComponents.Light.Dialog">
         <item name="android:windowBackground">@android:color/transparent</item>
         <item name="android:windowNoTitle">true</item>

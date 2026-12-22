@@ -389,6 +389,15 @@ public class KLineView extends View {
         if (mInterval.equals(next)) return;
         mInterval = next;
         mRange = null;
+        // 缩放槽宽不能跨周期沿用：分时点数随时段变化，computeVisible() 为铺满宽度
+        // 会按分时点数放大 mSlot，带到中长周期后同屏根数就被分时点数决定了。
+        // 这里先复位，等新周期数据到齐后再由 setData 按新数据计算视窗。
+        mSlot = dp(DEFAULT_SLOT_DP);
+        mScrollOffsetX = 0f;
+        mPendingTail = true;
+        mSelected = -1;
+        cancelTooltipHide();
+        publishSelection();
         invalidate();
     }
 
@@ -449,6 +458,11 @@ public class KLineView extends View {
             mRange = null;
             mSelected = -1;
             cancelTooltipHide();
+            // 标题含周期：换标的或换周期时都从默认槽宽、贴最新重新起算，
+            // 不让上一组数据（尤其是分时点数）决定新周期的同屏根数。
+            mSlot = dp(DEFAULT_SLOT_DP);
+            mScrollOffsetX = 0f;
+            mPendingTail = true;
         }
         int oldSize = mData.size();
         boolean resetView = symbolChanged || oldSize == 0;
@@ -2165,14 +2179,16 @@ public class KLineView extends View {
             indicatorRow = rows.size();
             rows.add(indicator.toString());
         }
-        // 密集视图：该根 K 线的标记用彩色短标签放到浮窗右上角
+        // 密集视图：图上只画三角/圆点，详情浮窗右上角竖排给出完整名称与多/空方向（不新增行），最多 6 条
         List<ValueSpan> markSpans = null;
         if (mSlot < dp(4f) && mMarks != null && mSelected < mMarks.length) {
             int bits = mMarks[mSelected] & mEnabledMarks;
-            for (int k = 0; k < MarkEngine.MK_COUNT && (markSpans == null || markSpans.size() < 4); k++) {
+            for (int k = 0; k < MarkEngine.MK_COUNT && (markSpans == null || markSpans.size() < 6); k++) {
                 if ((bits & (1 << k)) == 0) continue;
                 if (markSpans == null) markSpans = new ArrayList<>();
-                markSpans.add(new ValueSpan(MarkEngine.MK_TEXT[k], markColor(k)));
+                String direction = MarkEngine.MK_BULL[k] ? "多" : "空";
+                // 「多/空」放在描述后面，阅读顺序与信号一致：先看是什么信号，再看方向
+                markSpans.add(new ValueSpan(MarkEngine.MK_LABELS[k] + " · " + direction, markColor(k)));
             }
         }
         // 市值/流通/市盈/换手按选中根换算，取不到的项显示 -
@@ -2194,12 +2210,19 @@ public class KLineView extends View {
         float pad = dp(7);
         float lineH = sp(15);
         mTextPaint.setTextSize(textSize);
+        // 右上角标签只叠加在已有行内，不新增行、不撑高浮窗
+        int markCount = markSpans == null ? 0 : Math.min(markSpans.size(), lines.length);
         float textW = 0f;
         for (String line : lines) textW = Math.max(textW, mTextPaint.measureText(line));
+        float markTextSize = sp(10);
         float marksW = 0f;
-        if (markSpans != null) {
-            for (ValueSpan span : markSpans) marksW = Math.max(marksW, mTextPaint.measureText(span.text));
-            textW += dp(8) + marksW;   // 右上角竖排标签留出整列宽度
+        if (markCount > 0) {
+            mTextPaint.setTextSize(markTextSize);
+            for (int i = 0; i < markCount; i++) {
+                marksW = Math.max(marksW, mTextPaint.measureText(markSpans.get(i).text));
+            }
+            mTextPaint.setTextSize(textSize);
+            textW += dp(6) + Math.min(marksW, dp(88));
         }
         float boxW = Math.min(textW + pad * 2, Math.min(getWidth() - dp(16), dp(240)));
         float boxH = pad * 2 + lineH * lines.length;
@@ -2235,14 +2258,23 @@ public class KLineView extends View {
                     ? changeColor(pct) : mTooltipText));
             canvas.drawText(lines[i], boxX + pad, baseline, mTextPaint);
         }
-        if (markSpans != null) {
+        if (markCount > 0) {
             float right = boxX + boxW - pad;
-            float markY = boxY + pad + sp(11);
-            for (ValueSpan span : markSpans) {
+            mTextPaint.setTextSize(markTextSize);
+            for (int i = 0; i < markCount; i++) {
+                ValueSpan span = markSpans.get(i);
+                float labelW = mTextPaint.measureText(span.text);
+                mTextPaint.setTextSize(textSize);
+                float leftLimit = boxX + pad + mTextPaint.measureText(lines[i]) + dp(4);
+                mTextPaint.setTextSize(markTextSize);
+                int labelSave = canvas.save();
+                canvas.clipRect(Math.min(leftLimit, right), boxY, right, boxY + boxH);
                 mTextPaint.setColor(span.color);
-                canvas.drawText(span.text, right - mTextPaint.measureText(span.text), markY, mTextPaint);
-                markY += lineH;
+                canvas.drawText(span.text, right - labelW,
+                        boxY + pad + lineH * i + sp(11), mTextPaint);
+                canvas.restoreToCount(labelSave);
             }
+            mTextPaint.setTextSize(textSize);
         }
         canvas.restoreToCount(save);
     }

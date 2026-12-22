@@ -13,6 +13,7 @@ import org.apache.sshd.client.channel.ClientChannelEvent;
 import org.apache.sshd.client.session.ClientSession;
 import org.apache.sshd.common.config.keys.FilePasswordProvider;
 import org.apache.sshd.common.keyprovider.FileKeyPairProvider;
+import org.apache.sshd.core.CoreModuleProperties;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -25,6 +26,7 @@ import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Paths;
 import java.security.KeyPair;
+import java.time.Duration;
 import java.util.EnumSet;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
@@ -167,6 +169,10 @@ public final class SshClientCore {
 
         SshServerCore.installAndroidHooks(context.getApplicationContext());
         SshClient sshClient = SshClient.setUpDefaultClient();
+        // 心跳保活：切后台后 WakeLock/WifiLock 只保证 CPU 与 WiFi 不休眠，
+        // NAT 网关与 sshd 的 ClientAliveInterval 仍会掐掉无流量的空闲 TCP 连接，
+        // 每 30s 发一次 keepalive 请求维持会话，后台长时间挂起也不掉线
+        CoreModuleProperties.HEARTBEAT_INTERVAL.set(sshClient, Duration.ofSeconds(30));
         ClientSession s = null;
         ChannelShell shell = null;
         boolean committed = false;

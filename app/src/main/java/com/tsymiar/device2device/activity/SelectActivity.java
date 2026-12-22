@@ -31,6 +31,9 @@ import android.os.Message;
 import android.provider.Settings;
 import android.util.Log;
 import android.view.KeyEvent;
+import android.view.MenuItem;
+import android.view.Menu;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.LayoutInflater;
 import android.view.ViewStub;
@@ -114,6 +117,16 @@ public class SelectActivity extends AppCompatActivity implements EventHandle,
     private final java.util.List<String> mKcpStatusLog = new java.util.ArrayList<>();
     /** 文件传输后台运行时打到 txt_hint 的滚动日志（对话框关着时唯一可见的出口） */
     private final java.util.List<String> mFileMsgHintLog = new java.util.ArrayList<>();
+
+    // ===== 左滑进入文件浏览器 =====
+    /** 手势起点：按下时的坐标与时间 */
+    private float mSwipeDownX = 0f;
+    private float mSwipeDownY = 0f;
+    private long mSwipeDownTime = 0L;
+    /** 本次触摸是否可能触发左滑（落在输入框里的拖动不算） */
+    private boolean mSwipeCandidate = false;
+    /** 打开文件浏览器的冷却时间，避免一次滑动连开两个页面 */
+    private long mLastFileBrowserOpen = 0L;
 
     /** 后台服务把关键状态/异常上屏到状态卡片的本地广播 */
     public static final String ACTION_SERVICE_LOG = "com.tsymiar.device2device.SERVICE_LOG";
@@ -854,6 +867,81 @@ public class SelectActivity extends AppCompatActivity implements EventHandle,
                 Log.i(TAG, "Publish status: " + publish);
             }
         }
+    }
+
+    /** 左滑进入文件浏览器；标题栏右侧「三横」图标也能直接打开 */
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent ev) {
+        int action = ev.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            mSwipeDownX = ev.getX();
+            mSwipeDownY = ev.getY();
+            mSwipeDownTime = ev.getEventTime();
+            // 输入框里的横向拖动是选文本，不算翻页手势
+            mSwipeCandidate = !touchInsideInput(mSwipeDownX, mSwipeDownY);
+        } else if (action == MotionEvent.ACTION_UP) {
+            boolean fire = false;
+            if (mSwipeCandidate) {
+                float dx = ev.getX() - mSwipeDownX;
+                float dy = ev.getY() - mSwipeDownY;
+                float threshold = 72 * getResources().getDisplayMetrics().density;
+                // 以左滑为主，纵向偏移小、时长短才算翻页
+                fire = dx < -threshold
+                        && Math.abs(dy) < threshold * 0.75f
+                        && ev.getEventTime() - mSwipeDownTime < 900L;
+            }
+            mSwipeCandidate = false;
+            if (fire) {
+                openFileBrowser();
+            }
+        } else if (action == MotionEvent.ACTION_CANCEL) {
+            mSwipeCandidate = false;
+        }
+        return super.dispatchTouchEvent(ev);
+    }
+
+    /** 触点是否落在输入框上 */
+    private boolean touchInsideInput(float x, float y) {
+        EditText[] inputs = {mKcpAddrEdit, mKcpMsgEdit};
+        for (EditText input : inputs) {
+            if (input == null || !input.isShown()) continue;
+            int[] loc = new int[2];
+            input.getLocationInWindow(loc);
+            if (x >= loc[0] && x <= loc[0] + input.getWidth()
+                    && y >= loc[1] && y <= loc[1] + input.getHeight()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 打开文件浏览器（1 秒内不重复触发） */
+    private void openFileBrowser() {
+        long now = System.currentTimeMillis();
+        if (now - mLastFileBrowserOpen < 1000L) return;
+        mLastFileBrowserOpen = now;
+        try {
+            startActivity(new Intent(SelectActivity.this, FileBrowserActivity.class));
+        } catch (Throwable t) {
+            Log.w(TAG, "Open file browser failed", t);
+        }
+    }
+
+    /** 标题栏右侧「三横」菜单 */
+    @Override
+    public boolean onCreateOptionsMenu(Menu menu) {
+        getMenuInflater().inflate(R.menu.select, menu);
+        return true;
+    }
+
+    @Override
+    public boolean onOptionsItemSelected(MenuItem item) {
+        // 三横图标直接拉出文件浏览器面板
+        if (item.getItemId() == R.id.action_more) {
+            openFileBrowser();
+            return true;
+        }
+        return super.onOptionsItemSelected(item);
     }
 
     @Override

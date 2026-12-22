@@ -544,6 +544,47 @@
     <string name="market_marks_button">多空标记 %1$d/%2$d</string>
     <string name="market_marks_title">选择多空标记</string>
     <string name="market_marks_all">全选</string>
+
+    <!-- 文件浏览器（参考 MaterialFiles：添加存储空间 + 浏览已添加存储空间中的文件） -->
+    <string name="file_browser">📂 文件浏览器 · Files</string>
+    <string name="more_actions">更多功能</string>
+    <string name="file_browser_title">文件浏览器</string>
+    <string name="file_browser_add_storage">添加存储空间</string>
+    <string name="file_browser_storages">存储空间</string>
+    <string name="file_browser_empty_storages">点击按钮选择目录开始浏览</string>
+    <string name="file_browser_empty_dir">空文件夹</string>
+    <string name="file_browser_added">已添加存储空间：%1$s</string>
+    <string name="file_browser_add_failed">添加存储空间失败，请重试</string>
+    <string name="file_browser_read_failed">无法读取该目录，访问权限可能已失效，请重新添加存储空间</string>
+    <string name="file_browser_open_failed">没有可打开此文件的应用</string>
+    <string name="file_browser_remove_storage">移除</string>
+    <string name="file_browser_removed">已移除存储空间：%1$s</string>
+    <string name="file_browser_edit_storage">编辑存储空间</string>
+    <string name="file_browser_rename_storage">重命名</string>
+    <string name="file_browser_rename_hint">存储空间名称</string>
+    <string name="file_browser_updated">已更新：%1$s</string>
+    <string name="file_browser_edit_failed">保存失败，请重试</string>
+    <string name="file_browser_size_dir">文件夹</string>
+    <string name="file_browser_add_android_data">Android/data</string>
+    <string name="file_browser_add_android_obb">Android/obb</string>
+    <string name="file_browser_add_external_storage">外部存储空间</string>
+    <string name="file_browser_add_ftp">FTP 服务器</string>
+    <string name="file_browser_add_sftp">SFTP 服务器</string>
+    <string name="file_browser_add_smb">SMB 服务器</string>
+    <string name="file_browser_host_hint">主机地址</string>
+    <string name="file_browser_port_hint">端口</string>
+    <string name="file_browser_domain_hint">域名（可选）</string>
+    <string name="file_browser_user_hint">用户名</string>
+    <string name="file_browser_password_hint">密码</string>
+    <string name="file_browser_path_hint">初始路径（可选，如 /share）</string>
+    <string name="file_browser_anonymous">匿名登录</string>
+    <string name="file_browser_need_host">请填写主机地址</string>
+    <string name="file_browser_loading">加载中…</string>
+    <string name="file_browser_downloading">正在下载文件…</string>
+    <string name="file_browser_network_failed">连接或读取失败：%1$s</string>
+    <string name="file_browser_all_files_title">需要「所有文件访问权限」</string>
+    <string name="file_browser_all_files_message">Android 11 及以上访问 Android/data 与 Android/obb，需要在系统设置中为本应用开启「所有文件访问权限」，是否前往设置？</string>
+    <string name="file_browser_go_settings">前往设置</string>
     <string-array name="audio_process_filters">
         <item>不滤波</item>
         <item>低通</item>

@@ -1817,6 +1817,8 @@ public class SshClientActivity extends AppCompatActivity {
         private static final class Row {
             final StringBuilder text = new StringBuilder();
             int[] style = new int[16];
+            /** 软换行标记：本行写满后由下一个可打印字符自然续到下一行（非显式 \r\n） */
+            boolean softWrap = false;
             void ensure(int len) {
                 if (text.length() < len) {
                     while (text.length() < len) {
@@ -1900,6 +1902,31 @@ public class SshClientActivity extends AppCompatActivity {
                             ? DEFAULT_PACKED : old[srcIdx];
                 }
             }
+
+            /** 追加另一行内容与样式（用于重排时合并软换行链） */
+            void append(Row other) {
+                int base = text.length();
+                text.append(other.text);
+                ensure(text.length());
+                for (int k = 0; k < other.text.length(); k++) {
+                    style[base + k] = other.st(k);
+                }
+                softWrap = other.softWrap;
+            }
+
+            /** 截取 [from,to) 生成新行，样式随内容拷贝（重排时按新宽度切分） */
+            Row slice(int from, int to) {
+                Row r = new Row();
+                to = Math.min(to, text.length());
+                if (to > from) {
+                    r.text.append(text, from, to);
+                    r.ensure(r.text.length());
+                    for (int k = from; k < to; k++) {
+                        r.style[k - from] = st(k);
+                    }
+                }
+                return r;
+            }
         }
 
         private ArrayList<Row> lines = new ArrayList<>();
@@ -1973,12 +2000,116 @@ public class SshClientActivity extends AppCompatActivity {
             return pack(fgIdx, bgIdx, flags);
         }
 
-        /** PTY 列数变化时同步网格宽度；已有内容不重排（历史行保持旧折行位置） */
+        /**
+         * PTY 列数变化（字号缩放/屏幕旋转）时同步网格宽度并重排历史内容：
+         * 软换行（写满自动续行）的逻辑行按新宽度重新折行，硬换行（\r\n）保持不动，
+         * 光标随内容平移。全屏程序（jtop/htop）自绘整屏会立即重画，跳过重排避免干扰。
+         */
         void setCols(int c) {
-            cols = Math.max(20, c);
+            c = Math.max(20, c);
+            if (c == cols) {
+                return;
+            }
+            cols = c;
             if (curCol > cols - 1) {
                 curCol = cols - 1;
             }
+            if (!fullScreenMode) {
+                reflow();
+                scheduleRender();
+            }
+        }
+
+        /**
+         * 列宽变化后的历史重排：
+         * 1) 相邻的软换行行合并成逻辑行（硬换行 \r\n 是边界，不动）；
+         * 2) 逻辑行按新列宽重新折行，软换行标记同步更新；
+         * 3) 光标按它在逻辑行内的字符偏移平移到新位置。
+         * 样式（颜色/粗体等）随格子一起搬移，历史内容缩放后不乱版。
+         */
+        private void reflow() {
+            int n = lines.size();
+            ArrayList<Row> logical = new ArrayList<>(n);
+            int cursorLine = -1;
+            int cursorOffset = 0;
+            int i = 0;
+            while (i < n) {
+                // 找到本逻辑行的最后一行：软换行链的结尾
+                int end = i;
+                while (end < n - 1 && lines.get(end).softWrap) {
+                    end++;
+                }
+                if (curRow >= i && curRow <= end) {
+                    // 记录光标所在逻辑行及其字符偏移（重排后据此平移）
+                    cursorLine = logical.size();
+                    for (int k = i; k < curRow; k++) {
+                        cursorOffset += lines.get(k).text.length();
+                    }
+                    cursorOffset += Math.min(curCol, lines.get(curRow).text.length());
+                }
+                if (end == i) {
+                    logical.add(lines.get(i));
+                } else {
+                    Row merged = new Row();
+                    for (int k = i; k <= end; k++) {
+                        merged.append(lines.get(k));
+                    }
+                    logical.add(merged);
+                }
+                i = end + 1;
+            }
+
+            ArrayList<Row> reflowed = new ArrayList<>(n);
+            int newCursorRow = 0;
+            int newCursorCol = 0;
+            boolean cursorAtWrap = false;
+            for (int li = 0; li < logical.size(); li++) {
+                Row l = logical.get(li);
+                int startRow = reflowed.size();
+                int len = l.text.length();
+                if (len <= cols) {
+                    l.softWrap = false;
+                    reflowed.add(l);
+                } else {
+                    int off = 0;
+                    while (off < len) {
+                        int end = Math.min(off + cols, len);
+                        Row part = l.slice(off, end);
+                        part.softWrap = end < len;
+                        reflowed.add(part);
+                        off = end;
+                    }
+                }
+                if (li == cursorLine) {
+                    // 光标落位：在重排后的行序列中按偏移找回行/列
+                    int acc = 0;
+                    for (int r = startRow; r < reflowed.size(); r++) {
+                        int rowLen = reflowed.get(r).text.length();
+                        if (cursorOffset <= acc + rowLen) {
+                            newCursorRow = r;
+                            if (cursorOffset == acc + rowLen) {
+                                // 恰在行尾：满列时恢复延迟换行语义，否则停在本行末
+                                if (rowLen >= cols) {
+                                    newCursorCol = cols - 1;
+                                    cursorAtWrap = true;
+                                } else {
+                                    newCursorCol = rowLen;
+                                }
+                            } else {
+                                newCursorCol = cursorOffset - acc;
+                            }
+                            break;
+                        }
+                        acc += rowLen;
+                    }
+                }
+            }
+            lines = reflowed;
+            curRow = Math.min(newCursorRow, Math.max(0, lines.size() - 1));
+            curCol = Math.max(0, Math.min(newCursorCol, cols - 1));
+            // 满行行尾的延迟换行状态要保留，否则继续输入会覆盖最后一个字符而不换行
+            wrapPending = cursorAtWrap;
+            trimOverflow();
         }
 
         /** 终端主题默认前景/背景色 */
@@ -2150,8 +2281,10 @@ public class SshClientActivity extends AppCompatActivity {
 
         private void putChar(char c) {
             if (wrapPending) {
-                // 满行后延迟换行：下一个可打印字符落到新行首
+                // 满行后延迟换行：下一个可打印字符落到新行首。
+                // 这是「软换行」——与显式 \r\n 不同，字号缩放重排时按逻辑行重新折行
                 wrapPending = false;
+                lines.get(curRow).softWrap = true;
                 curCol = 0;
                 curRow++;
                 ensureRow(curRow);
