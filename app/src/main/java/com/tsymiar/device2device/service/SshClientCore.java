@@ -70,6 +70,21 @@ public final class SshClientCore {
     private volatile long connectedAtMs = 0;
     private static final long RESIZE_GRACE_MS = 1500;
 
+    /** 最近一次连接参数：切后台被 NAT/服务器踢掉后用于自动重连 */
+    private Context appContext;
+    private String lastHost;
+    private int lastPort;
+    private String lastUser;
+    private Auth lastAuth;
+    private volatile boolean manualDisconnect = false;
+    private final java.util.concurrent.atomic.AtomicInteger reconnectAttempt =
+            new java.util.concurrent.atomic.AtomicInteger();
+    private final ScheduledExecutorService reconnector = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "ssh-client-reconnect");
+        t.setDaemon(true);
+        return t;
+    });
+
     private volatile String serverFingerprint = "";
     private volatile String expectedFingerprint = "";
     private volatile boolean hostKeyChanged;
@@ -100,6 +115,7 @@ public final class SshClientCore {
     /** 连接状态回调：pump 线程检测到对端断开/异常时触发，调用方自行切回 UI */
     public interface ConnectionListener {
         void onDisconnected(String reason);
+        default void onReconnected() {}
     }
 
     public void setConnectionListener(ConnectionListener l) {
@@ -169,10 +185,18 @@ public final class SshClientCore {
 
         SshServerCore.installAndroidHooks(context.getApplicationContext());
         SshClient sshClient = SshClient.setUpDefaultClient();
-        // 心跳保活：切后台后 WakeLock/WifiLock 只保证 CPU 与 WiFi 不休眠，
-        // NAT 网关与 sshd 的 ClientAliveInterval 仍会掐掉无流量的空闲 TCP 连接，
-        // 每 30s 发一次 keepalive 请求维持会话，后台长时间挂起也不掉线
-        CoreModuleProperties.HEARTBEAT_INTERVAL.set(sshClient, Duration.ofSeconds(30));
+        // 每 10s 发一次无回复的 keepalive 请求：不依赖服务器是否支持该请求，
+        // 仅靠发出的数据包刷新 NAT 映射与服务端空闲计时；同时开启 TCP keepalive
+        CoreModuleProperties.HEARTBEAT_INTERVAL.set(sshClient, Duration.ofSeconds(10));
+        CoreModuleProperties.HEARTBEAT_REPLY_WAIT.set(sshClient, Duration.ZERO);
+        CoreModuleProperties.HEARTBEAT_REQUEST.set(sshClient, "keepalive@openssh.com");
+        CoreModuleProperties.SOCKET_KEEPALIVE.set(sshClient, true);
+        // 关闭 Nagle：终端是「一个按键一个包」的小包流，被 Nagle 攒着会明显滞后
+        try {
+            CoreModuleProperties.TCP_NODELAY.set(sshClient, true);
+        } catch (Throwable ignored) {
+            // 老版本 MINA SSHD 没有该开关，忽略即可
+        }
         ClientSession s = null;
         ChannelShell shell = null;
         boolean committed = false;
@@ -237,6 +261,13 @@ public final class SshClientCore {
                 alive = true;
                 connecting = false;
                 connectedAtMs = System.currentTimeMillis();
+                appContext = context.getApplicationContext();
+                lastHost = host;
+                lastPort = port;
+                lastUser = user;
+                lastAuth = auth;
+                manualDisconnect = false;
+                reconnectAttempt.set(0);
                 committed = true;
             }
             startPump();
@@ -430,10 +461,43 @@ public final class SshClientCore {
         closeQuietly(ch);
         closeQuietly(s);
         closeQuietly(c);
+        if (wasAlive && !manualDisconnect && appContext != null && lastHost != null) {
+            scheduleAutoReconnect();
+        }
         if (wasAlive && l != null) {
             l.onDisconnected(reason);
         }
         Log.i(TAG, "ssh client disconnected: " + reason);
+    }
+
+    /** 是否有后台自动重连在排队（UI 据此显示「正在自动重连」） */
+    public boolean isAutoReconnectPending() {
+        return !manualDisconnect && reconnectAttempt.get() > 0 && reconnectAttempt.get() <= 6;
+    }
+
+    private void scheduleAutoReconnect() {
+        int attempt = reconnectAttempt.getAndIncrement();
+        if (attempt >= 6) return;
+        long delayMs = Math.min(30000L, 2000L << attempt);
+        reconnector.schedule(this::tryAutoReconnect, delayMs, TimeUnit.MILLISECONDS);
+    }
+
+    private void tryAutoReconnect() {
+        if (manualDisconnect || alive || connecting || appContext == null || lastHost == null) return;
+        try {
+            connect(appContext, lastHost, lastPort, lastUser, lastAuth, ptyCols, ptyRows);
+            ConnectionListener l = connectionListener;
+            if (l != null) l.onReconnected();
+            OutputListener ol = outputListener;
+            if (ol != null) ol.onOutput("\n— 连接已自动恢复 —\n");
+        } catch (HostKeyChangedException e) {
+            // 主机密钥变更不再自动重试，交给用户确认
+            manualDisconnect = true;
+            Log.w(TAG, "auto reconnect stopped: host key changed");
+        } catch (Throwable t) {
+            Log.w(TAG, "auto reconnect failed: " + t.getMessage());
+            scheduleAutoReconnect();
+        }
     }
 
     private static void closeQuietly(SshClient c) {
@@ -511,6 +575,8 @@ public final class SshClientCore {
     }
 
     public void disconnect() {
+        manualDisconnect = true;
+        reconnectAttempt.set(0);
         handleDisconnected("manual");
     }
 }

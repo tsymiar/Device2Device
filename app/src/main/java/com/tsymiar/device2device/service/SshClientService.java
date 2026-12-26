@@ -58,7 +58,11 @@ public class SshClientService extends Service {
         if (intent != null && ACTION_STOP.equals(intent.getAction())) {
             // 先断开连接，再退出前台服务
             new Thread(() -> {
-                SshClientHolder.get().core().disconnect();
+                // 仅主动断开才调 disconnect()；对端断链后要留着自动重连，不能把它取消掉
+                if (SshClientHolder.get().core().isConnected()
+                        || SshClientHolder.get().core().isConnecting()) {
+                    SshClientHolder.get().core().disconnect();
+                }
                 SshClientHolder.get().setSession(null, null);
                 releaseKeepAliveLocks();
                 stopForeground(true);

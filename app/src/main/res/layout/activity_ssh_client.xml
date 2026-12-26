@@ -231,7 +231,7 @@
             android:layout_height="26dp"
             android:layout_gravity="bottom|end"
             android:layout_margin="14dp"
-            android:background="@drawable/bg_fab_restore"
+            android:background="@color/ui_accent"
             android:clickable="true"
             android:focusable="true"
             android:gravity="center"

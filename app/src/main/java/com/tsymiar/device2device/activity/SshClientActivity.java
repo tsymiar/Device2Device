@@ -6,6 +6,7 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
+import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Rect;
@@ -15,18 +16,25 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
+import android.text.Layout;
 import android.text.Spannable;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
+import android.text.StaticLayout;
+import android.text.TextPaint;
 import android.text.TextUtils;
 import android.text.style.BackgroundColorSpan;
 import android.text.style.ForegroundColorSpan;
+import android.text.style.LineHeightSpan;
+import android.text.style.ReplacementSpan;
+import android.text.style.ScaleXSpan;
 import android.text.style.StyleSpan;
 import android.text.style.UnderlineSpan;
+import android.text.style.CharacterStyle;
 import android.text.method.PasswordTransformationMethod;
 import android.util.TypedValue;
 import android.view.Gravity;
-import android.view.KeyEvent;
 import android.view.Menu;
 import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
@@ -36,7 +44,6 @@ import android.view.ViewTreeObserver;
 import android.view.Window;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.ArrayAdapter;
-import android.widget.AutoCompleteTextView;
 import android.widget.Filter;
 import android.widget.Button;
 import android.widget.EditText;
@@ -64,13 +71,13 @@ import org.json.JSONException;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
 /** SSH 客户端：持久交互 shell + 流式输出、命令历史与联想；网络操作在后台线程。 */
 public class SshClientActivity extends AppCompatActivity {
-    private static final String TAG = "SshClientActivity";
     private static final String PREFS = "ssh_client_prefs";
     private static final int MAX_HISTORY = 50;
     /** 终端输出缓冲上限：超过后砍掉最旧一段，避免长时间连接把内存吃满 */
@@ -135,11 +142,18 @@ public class SshClientActivity extends AppCompatActivity {
 
     private View mFabSend;
     private View mFabRestore;
-    // ↵ 恢复入口可拖动；短按恢复发送键，移动超过阈值则只挪位置
+    // ↵ 迷你发送键可拖动；点击发送，长按恢复大发送键，移动超过阈值则只挪位置
     private boolean mRestoreDragging;
+    private boolean mRestoreLongPressed;
     private boolean mRestorePosConverted;
     private float mRestoreDownRawX, mRestoreDownRawY;
     private int mRestoreStartLeft, mRestoreStartTop;
+    /** 恢复大发送键需要明显长按，避免点击 ↵ 发送时误恢复 */
+    private static final long RESTORE_LONG_PRESS_MS = 1000L;
+    private final Runnable mRestoreLongPress = () -> {
+        mRestoreLongPressed = true;
+        restoreSendButton();
+    };
     /** 终端区长按菜单：长按期间标记，抬手时不再触发点击聚焦 */
     private boolean mTerminalLongPressed;
     /** 长按菜单锚点 */
@@ -173,6 +187,19 @@ public class SshClientActivity extends AppCompatActivity {
     private boolean mLiveLineTracked = true;
     private View mSuggestionBar;
     private LinearLayout mSuggestionList;
+    /** 服务端输出攒批缓冲 */
+    private final Object mOutputLock = new Object();
+    private final StringBuilder mPendingOutput = new StringBuilder();
+    private boolean mOutputFlushPosted;
+    /** 联想条刷新防抖 */
+    private static final long SUGGEST_DEBOUNCE_MS = 140L;
+    private final Runnable mSuggestRunnable = () -> {
+        mSuggestPending = false;
+        refreshLiveSuggestions();
+    };
+    private boolean mSuggestPending;
+    /** 主线程 Handler：联想条防抖等轻量延时任务 */
+    private final Handler mHandler = new Handler(Looper.getMainLooper());
 
     private AnsiRenderer mAnsi;
     private int mFontSize = 12;
@@ -248,6 +275,12 @@ public class SshClientActivity extends AppCompatActivity {
         mAnsi = new AnsiRenderer(mOutput, this::onFullScreenModeChanged);
         // 渲染完成后再标记滚动：即便渲染 post 晚于绘制，也能在下一帧补滚到底
         mAnsi.setAfterRender(this::scheduleScrollBottom);
+        // 终端查询应答：vi/vim 会问光标位置（ESC[6n），必须回，否则它一直等
+        mAnsi.setReply(data -> {
+            if (mCore != null && mCore.isConnected()) {
+                mCore.send(data);
+            }
+        });
         // 已连接时配置标题栏会隐藏，点这行状态文本即可重新展开（含断开按钮）
         mConnStatus.setOnClickListener(v -> setConnExpanded(!mConnExpanded));
         mFontSize = prefs().getInt("font_size", 12);
@@ -299,14 +332,48 @@ public class SshClientActivity extends AppCompatActivity {
             mAnsi.feed(cached);
             scheduleScrollBottom();
         }
-        mOutputListener = text -> runOnUiThread(() -> {
-            if (!isFinishing() && !isDestroyed()) {
-                appendServerOutput(text);
+        mOutputListener = text -> {
+            // 输出攒批后每帧最多处理一次，避免逐包投递把主线程消息堆满
+            synchronized (mOutputLock) {
+                mPendingOutput.append(text);
+                if (mOutputFlushPosted) {
+                    return;
+                }
+                mOutputFlushPosted = true;
+            }
+            runOnUiThread(this::flushPendingOutput);
+        };
+        SshClientHolder.get().setListener(mOutputListener);
+        // 对端断开（pump 读到 EOF/异常）时把 UI 同步回未连接态；后台自动重连成功后恢复连接态
+        mCore.setConnectionListener(new SshClientCore.ConnectionListener() {
+            @Override
+            public void onDisconnected(String reason) {
+                runOnUiThread(() -> {
+                    if (!isFinishing() && !isDestroyed()) handleRemoteDisconnect(reason);
+                });
+            }
+
+            @Override
+            public void onReconnected() {
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed() || !mCore.isConnected()) return;
+                    mConnecting = false;
+                    mConnectBtn.setText(R.string.ssh_disconnect);
+                    mConnectBtn.setEnabled(true);
+                    setConnectedUi(true);
+                    setConnExpanded(false);
+                    updateConnStatus();
+                    String endpoint = mUser.getText().toString().trim() + "@"
+                            + mHost.getText().toString().trim() + ":"
+                            + mPort.getText().toString().trim();
+                    String title = mConn != null && !TextUtils.isEmpty(mConn.name)
+                            && !mConn.name.trim().isEmpty()
+                            ? mConn.name.trim() + " · " + endpoint : endpoint;
+                    SshClientHolder.get().setSession(mConn == null ? null : mConn.id, title);
+                    SshClientService.start(getApplicationContext(), title);
+                });
             }
         });
-        SshClientHolder.get().setListener(mOutputListener);
-        // 对端断开（pump 读到 EOF/异常）时把 UI 同步回未连接态，避免按钮停在「断开」却发不出命令
-        mCore.setConnectionListener(reason -> runOnUiThread(() -> handleRemoteDisconnect(reason)));
         if (mCore.isConnected()) {
             mConnectBtn.setText(R.string.ssh_disconnect);
             setConnectedUi(true);
@@ -327,14 +394,19 @@ public class SshClientActivity extends AppCompatActivity {
             @Override
             public void onText(String text) {
                 trackLiveInput(text);
-                sendLive(text);
+                // 远端开了括号粘贴模式，多行粘贴要包裹，否则 vi 会把换行当回车执行
+                if (mAnsi != null && mAnsi.isBracketedPaste() && hasNewline(text)) {
+                    sendLive("\u001b[200~" + text + "\u001b[201~");
+                } else {
+                    sendLive(text);
+                }
             }
 
             @Override
             public void onBackspace() {
                 if (mLiveLineTracked && mLiveLine.length() > 0) {
                     deleteLastCodePoint(mLiveLine);
-                    refreshLiveSuggestions();
+                    scheduleLiveSuggestions();
                 }
                 sendLiveBytes(new byte[]{0x7f});
             }
@@ -365,30 +437,34 @@ public class SshClientActivity extends AppCompatActivity {
         mConnToggle.setOnClickListener(v -> setConnExpanded(!mConnExpanded));
 
         mKeyEnter.setOnClickListener(v -> sendCommand());
-        // 长按悬浮发送键隐藏它，原位置留下一个恢复入口
+        // 长按悬浮发送键：缩成可拖动的迷你 ↵ 按钮；点击发送，长按恢复大发送键
         mKeyEnter.setOnLongClickListener(v -> {
+            placeRestoreAtSend();
             mFabSend.setVisibility(View.GONE);
             mFabRestore.setVisibility(View.VISIBLE);
             return true;
         });
         mFabRestore.setOnClickListener(v -> {
-            mFabSend.setVisibility(View.VISIBLE);
-            mFabRestore.setVisibility(View.GONE);
+            if (!mRestoreLongPressed) sendCommand();
         });
-        // 拖动 ↵ 入口：按下不动/短按触发上面的恢复点击，移动则只改位置
+        // 拖动 ↵ 按钮：按下不动/短按触发发送，按住 1 秒才恢复，移动超过阈值则只改位置
         mFabRestore.setOnTouchListener((v, event) -> {
             switch (event.getAction()) {
                 case MotionEvent.ACTION_DOWN:
                     mRestoreDragging = false;
+                    mRestoreLongPressed = false;
                     mRestoreDownRawX = event.getRawX();
                     mRestoreDownRawY = event.getRawY();
                     mRestoreStartLeft = mFabRestore.getLeft();
                     mRestoreStartTop = mFabRestore.getTop();
+                    mFabRestore.removeCallbacks(mRestoreLongPress);
+                    mFabRestore.postDelayed(mRestoreLongPress, RESTORE_LONG_PRESS_MS);
                     return false;
                 case MotionEvent.ACTION_MOVE:
                     if (Math.abs(event.getRawX() - mRestoreDownRawX) > 12
                             || Math.abs(event.getRawY() - mRestoreDownRawY) > 12) {
                         mRestoreDragging = true;
+                        mFabRestore.removeCallbacks(mRestoreLongPress);
                         convertRestoreToAbsolute();
                         FrameLayout.LayoutParams lp =
                                 (FrameLayout.LayoutParams) mFabRestore.getLayoutParams();
@@ -405,9 +481,10 @@ public class SshClientActivity extends AppCompatActivity {
                     return false;
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
-                    if (mRestoreDragging) {
+                    mFabRestore.removeCallbacks(mRestoreLongPress);
+                    if (mRestoreDragging || mRestoreLongPressed) {
                         mRestoreDragging = false;
-                        return true; // 拖动结束不当点击，避免误恢复
+                        return true; // 拖动或长按恢复结束，不当点击发送
                     }
                     return false;
                 default:
@@ -685,12 +762,48 @@ public class SshClientActivity extends AppCompatActivity {
         mRestorePosConverted = true;
     }
 
+    /** 长按大发送键时，让迷你 ↵ 按钮接着它当前中心出现 */
+    private void placeRestoreAtSend() {
+        ViewGroup parent = (ViewGroup) mFabSend.getParent();
+        convertRestoreToAbsolute();
+        int left = mFabSend.getLeft() + (mFabSend.getWidth() - mFabRestore.getWidth()) / 2;
+        int top = mFabSend.getTop() + (mFabSend.getHeight() - mFabRestore.getHeight()) / 2;
+        left = Math.max(0, Math.min(left, parent.getWidth() - mFabRestore.getWidth()));
+        top = Math.max(0, Math.min(top, parent.getHeight() - mFabRestore.getHeight()));
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) mFabRestore.getLayoutParams();
+        lp.leftMargin = left;
+        lp.topMargin = top;
+        mFabRestore.setLayoutParams(lp);
+    }
+
+    /** 长按迷你 ↵ 按钮恢复大发送键，位置沿用拖动后的位置 */
+    private void restoreSendButton() {
+        ViewGroup parent = (ViewGroup) mFabRestore.getParent();
+        int left = mFabRestore.getLeft() + (mFabRestore.getWidth() - mFabSend.getWidth()) / 2;
+        int top = mFabRestore.getTop() + (mFabRestore.getHeight() - mFabSend.getHeight()) / 2;
+        left = Math.max(0, Math.min(left, parent.getWidth() - mFabSend.getWidth()));
+        top = Math.max(0, Math.min(top, parent.getHeight() - mFabSend.getHeight()));
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) mFabSend.getLayoutParams();
+        lp.gravity = Gravity.TOP | Gravity.START;
+        lp.leftMargin = left;
+        lp.topMargin = top;
+        lp.rightMargin = 0;
+        lp.bottomMargin = 0;
+        mFabSend.setLayoutParams(lp);
+        mFabSend.setVisibility(View.VISIBLE);
+        mFabRestore.setVisibility(View.GONE);
+    }
+
     @Override
     protected void onDestroy() {
         // 连接交给进程级持有者：Activity 销毁不断开，只精确摘掉本实例的 UI 监听避免泄漏
         SshClientHolder.get().removeListener(mOutputListener);
         mCore.setConnectionListener(null);
         mRepeatHandler.removeCallbacksAndMessages(null);
+        mHandler.removeCallbacksAndMessages(null);
+        if (mAnsi != null) {
+            mAnsi.release();
+        }
         if (mScroll != null && mScroll.getViewTreeObserver().isAlive()) {
             mScroll.getViewTreeObserver().removeOnPreDrawListener(mFollowScrollPreDraw);
         }
@@ -830,9 +943,12 @@ public class SshClientActivity extends AppCompatActivity {
         setInputsEnabled(true);
         setConnExpanded(true); // 断开后重新展开配置，便于重连
         updateConnStatus();
+        boolean autoReconnect = mCore.isAutoReconnectPending();
         SshClientHolder.get().setSession(null, null);
         SshClientService.stop(getApplicationContext());
-        appendOutput("— 连接已断开（" + reason + "）—");
+        appendOutput(autoReconnect
+                ? "— 连接已断开（" + reason + "），正在自动重连…"
+                : "— 连接已断开（" + reason + "）—");
     }
 
     /** 主机密钥变了：默认拒绝，用户明确确认后才清掉旧指纹重连 */
@@ -905,6 +1021,20 @@ public class SshClientActivity extends AppCompatActivity {
         mCore.send(text);
     }
 
+    /** 文本是否含换行（多行粘贴才需要括号粘贴包裹） */
+    private static boolean hasNewline(String s) {
+        if (s == null) {
+            return false;
+        }
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == '\n' || c == '\r') {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private void sendLiveBytes(byte[] raw) {
         if (!mCore.isConnected()) {
             return;
@@ -950,44 +1080,12 @@ public class SshClientActivity extends AppCompatActivity {
         });
     }
 
-    /** dir<0 上溯更旧，dir>0 下溯更新 */
-    private void recallHistory(int dir) {
-        if (mHistory.isEmpty()) {
-            return;
-        }
-        if (dir < 0) {
-            if (mHistoryPos < 0) {
-                mHistoryPos = mHistory.size();
-            }
-            mHistoryPos = Math.max(0, mHistoryPos - 1);
-        } else {
-            if (mHistoryPos < 0) {
-                return;
-            }
-            mHistoryPos++;
-            if (mHistoryPos >= mHistory.size()) {
-                mHistoryPos = -1;
-                setCmdTextNoSuggest("");
-                return;
-            }
-        }
-        setCmdTextNoSuggest(mHistory.get(mHistoryPos));
-    }
-
     /** 程序化回填历史时临时摘掉 adapter，避免触发联想下拉预选框 */
     private void setCmdTextNoSuggest(String text) {
         mCmd.setAdapter(null);
         mCmd.setText(text);
         mCmd.setSelection(mCmd.getText().length());
         mCmd.setAdapter(mSuggestAdapter);
-    }
-
-    /** 在本地输入框内移动光标（内置客户端靠本地行编辑，不把 ESC 发给服务端） */
-    private void moveInputCursor(int delta) {
-        if (!mCmd.isEnabled()) {
-            return;
-        }
-        moveInputCursorTo(Math.max(0, Math.min(mCmd.length(), mCmd.getSelectionStart() + delta)));
     }
 
     /** 光标跳到指定位置并重新聚焦输入框（按钮点击会抢焦点，不聚焦就看不到光标） */
@@ -997,33 +1095,6 @@ public class SshClientActivity extends AppCompatActivity {
         }
         mCmd.setSelection(Math.max(0, Math.min(mCmd.length(), pos)));
         mCmd.requestFocus();
-    }
-
-    private void clearInputLine() {
-        if (!mCmd.isEnabled()) {
-            return;
-        }
-        mCmd.setText("");
-        mHistoryPos = -1;
-        mCmd.requestFocus();
-    }
-
-    /** Tab 本地补全：取第一个以当前输入为前缀的联想候选 */
-    private void completeCommand() {
-        if (!mCmd.isEnabled() || mSuggestions.isEmpty()) {
-            return;
-        }
-        String prefix = mCmd.getText().toString();
-        if (prefix.isEmpty()) {
-            return;
-        }
-        for (String c : mSuggestions) {
-            if (c.startsWith(prefix) && !c.equals(prefix)) {
-                mCmd.setText(c);
-                mCmd.setSelection(c.length());
-                return;
-            }
-        }
     }
 
     // ---------- 实时输入的命令/脚本前缀联想 ----------
@@ -1077,7 +1148,16 @@ public class SshClientActivity extends AppCompatActivity {
         } else if (mLiveLineTracked) {
             mLiveLine.append(text);
         }
-        refreshLiveSuggestions();
+        scheduleLiveSuggestions();
+    }
+
+    /** 联想条防抖刷新：停手 140ms 后才重建标签 */
+    private void scheduleLiveSuggestions() {
+        if (mSuggestPending) {
+            return;
+        }
+        mSuggestPending = true;
+        mHandler.postDelayed(mSuggestRunnable, SUGGEST_DEBOUNCE_MS);
     }
 
     private static void deleteLastCodePoint(StringBuilder sb) {
@@ -1093,16 +1173,25 @@ public class SshClientActivity extends AppCompatActivity {
     private void invalidateLiveLine() {
         mLiveLine.setLength(0);
         mLiveLineTracked = false;
+        cancelLiveSuggestions();
         hideLiveSuggestions();
+    }
+
+    /** 取消待执行的联想刷新（回车/控制键后不再弹联想） */
+    private void cancelLiveSuggestions() {
+        mHandler.removeCallbacks(mSuggestRunnable);
+        mSuggestPending = false;
     }
 
     private void resetLiveInputState() {
         mLiveLine.setLength(0);
         mLiveLineTracked = true;
+        cancelLiveSuggestions();
         hideLiveSuggestions();
     }
 
     private void hideLiveSuggestions() {
+        cancelLiveSuggestions();
         if (mSuggestionBar != null) {
             mSuggestionBar.setVisibility(View.GONE);
         }
@@ -1277,6 +1366,28 @@ public class SshClientActivity extends AppCompatActivity {
         scheduleScrollBottom();
     }
 
+    /** 把攒下的服务端输出一次性喂给渲染器（每帧最多一次） */
+    private void flushPendingOutput() {
+        if (isFinishing() || isDestroyed()) {
+            synchronized (mOutputLock) {
+                mPendingOutput.setLength(0);
+                mOutputFlushPosted = false;
+            }
+            return;
+        }
+        String data;
+        synchronized (mOutputLock) {
+            if (mPendingOutput.length() == 0) {
+                mOutputFlushPosted = false;
+                return;
+            }
+            data = mPendingOutput.toString();
+            mPendingOutput.setLength(0);
+            mOutputFlushPosted = false;
+        }
+        appendServerOutput(data);
+    }
+
     /** 本地提示：另起一行并回到行首，避免接续服务端提示符造成错位 */
     private void appendOutput(String text) {
         mAnsi.beginStatusLine();
@@ -1337,7 +1448,8 @@ public class SshClientActivity extends AppCompatActivity {
             // 测量，某些机型上与 TextView 实际字宽不一致，导致列数偏小、jtop 画不满屏。
             Paint p = mOutput.getPaint();
             float charW = p.measureText("M");
-            float lineH = mOutput.getLineHeight();
+            // 全屏程序按含方块/中文符号的实际行高算行数，避免整屏内容超出可视区裁掉底部菜单
+            float lineH = mAnsi.isFullScreenMode() ? mAnsi.lineHeight() : mOutput.getLineHeight();
             int w = mOutput.getWidth();
             // ScrollView 自身有 10dp 上下 padding，行数是「内容区」高度决定的；
             // 用整个 ScrollView 高度会多算两行，jtop 的底框就会落到可视区之外。
@@ -1346,7 +1458,7 @@ public class SshClientActivity extends AppCompatActivity {
                 return new int[]{120, 40};
             }
             return new int[]{
-                    Math.max(20, (int) (w / charW)),
+                    Math.max(20, (int) (w / charW) - 1),
                     Math.max(5, (int) (h / lineH))};
         } catch (Exception e) {
             return new int[]{120, 40};
@@ -1356,6 +1468,9 @@ public class SshClientActivity extends AppCompatActivity {
     private void applyFontSize() {
         int sp = mCompactFontActive ? mCompactFontSize : mFontSize;
         mOutput.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, sp);
+        if (mAnsi != null) {
+            mAnsi.invalidateLineHeight();
+        }
         // 输入行比输出小一号，缩放时同步跟随
         if (mCmd != null) {
             mCmd.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, Math.max(8, sp - 1));
@@ -1755,7 +1870,8 @@ public class SshClientActivity extends AppCompatActivity {
         tv.setText(text);
         tv.setTextIsSelectable(true);
         tv.setTypeface(Typeface.MONOSPACE);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        // 预览用小一号字：整屏输出塞进弹窗，12sp 显得拥挤
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
         tv.setTextColor(theme.fg);
         tv.setBackgroundColor(theme.bg);
         tv.setPadding(pad, pad, pad, pad);
@@ -1797,8 +1913,15 @@ public class SshClientActivity extends AppCompatActivity {
             void onChanged(boolean fullScreen);
         }
 
+        /** 终端查询应答（DSR/DA）：vi 会问光标位置，不答就一直等 */
+        interface Reply {
+            void send(String data);
+        }
+
         private final TextView target;
         private final FullScreenListener listener;
+        /** 终端查询应答通道 */
+        private Reply reply;
         private final StringBuilder pending = new StringBuilder();
         /** 渲染完成后回调（用于触发跟随滚动，确保拿到最新内容高度） */
         private Runnable afterRender;
@@ -1807,16 +1930,36 @@ public class SshClientActivity extends AppCompatActivity {
             afterRender = r;
         }
 
+        void setReply(Reply r) {
+            reply = r;
+        }
+
+        /** 回复终端查询；未连接时丢弃 */
+        private void sendReply(String data) {
+            if (reply != null) {
+                reply.send(data);
+            }
+        }
+
         /** 滚动缓冲上限（行） */
         private static final int MAX_ROWS = 500;
-        /** 样式打包：bit0-3 标志，bit4-12 背景调色板号，bit13-21 前景调色板号；256 = 默认色 */
+        /** 样式打包：bit0-4 标志，bit5-13 背景调色板号，bit14-22 前景调色板号；256 = 默认色 */
         private static final int F_BOLD = 1, F_ITALIC = 2, F_UNDERLINE = 4, F_INVERSE = 8;
+        /** 宽字符（中文等）占两格：第二格是渲染时需要跳过的续格 */
+        private static final int F_CONT = 16;
         private static final int IDX_DEFAULT = 256;
         private static final int DEFAULT_PACKED = pack(IDX_DEFAULT, IDX_DEFAULT, 0);
 
+        /** 新建样式数组：未写过的格子要填默认色，留 0 会被当成纯黑调色板 */
+        private static int[] newRowStyle(int len) {
+            int[] s = new int[len];
+            Arrays.fill(s, DEFAULT_PACKED);
+            return s;
+        }
+
         private static final class Row {
             final StringBuilder text = new StringBuilder();
-            int[] style = new int[16];
+            int[] style = newRowStyle(16);
             /** 软换行标记：本行写满后由下一个可打印字符自然续到下一行（非显式 \r\n） */
             boolean softWrap = false;
             void ensure(int len) {
@@ -1826,7 +1969,7 @@ public class SshClientActivity extends AppCompatActivity {
                     }
                 }
                 if (style.length < text.length()) {
-                    int[] n = new int[Math.max(text.length(), style.length * 2)];
+                    int[] n = newRowStyle(Math.max(text.length(), style.length * 2));
                     System.arraycopy(style, 0, n, 0, style.length);
                     style = n;
                 }
@@ -1930,6 +2073,69 @@ public class SshClientActivity extends AppCompatActivity {
         }
 
         private ArrayList<Row> lines = new ArrayList<>();
+        /** alternate screen 切换前的主屏幕快照，退出 jtop/htop 时恢复，避免残留内容混叠 */
+        private ArrayList<Row> savedMainLines;
+        private int savedMainRow, savedMainCol;
+        private boolean savedMainWrap, savedMainCursorVisible;
+        private int savedMainScrollTop, savedMainScrollBottom;
+        /** 渲染时复用，避免全屏程序高频重绘产生大量临时数组 */
+        private final int[] renderRowStart = new int[MAX_ROWS];
+        private final int[][] renderMaps = new int[MAX_ROWS][];
+        /** 单格符号的水平缩放比例缓存：符号字体更宽，压回一格才不会折行 */
+        private final Map<Character, Float> charScaleCache = new HashMap<>();
+        /** 固定行高：符号字体会撑高每行导致底部溢出；span 按行复用 */
+        private final FixedLineHeightSpan[] lineSpans = new FixedLineHeightSpan[MAX_ROWS];
+        {
+            for (int i = 0; i < MAX_ROWS; i++) {
+                lineSpans[i] = new FixedLineHeightSpan();
+            }
+        }
+
+        private static final class FixedLineHeightSpan implements LineHeightSpan {
+            int ascent, descent;
+            @Override
+            public void chooseHeight(CharSequence text, int start, int end,
+                    int spanstartv, int v, Paint.FontMetricsInt fm) {
+                if (ascent == 0 && descent == 0) {
+                    return;
+                }
+                fm.ascent = fm.top = ascent;
+                fm.descent = fm.bottom = descent;
+            }
+        }
+
+        /** 缓存含方块/中文符号时的实际行高与基线，字号变化时失效 */
+        private int cachedLineH = -1;
+        private int lineAscent, lineDescent;
+
+        void invalidateLineHeight() {
+            cachedLineH = -1;
+        }
+
+        /** 实测含方块/中文符号时的行高与基线，统一所有行，既不撑高也不裁字 */
+        int lineHeight() {
+            if (cachedLineH > 0) {
+                return cachedLineH;
+            }
+            int h = Math.max(1, target.getLineHeight());
+            lineAscent = -(h * 3 / 4);
+            lineDescent = h + lineAscent;
+            int w = target.getWidth();
+            if (w > 0) {
+                CharSequence sample = "M█▁▆├─│中";
+                StaticLayout layout = new StaticLayout(sample, target.getPaint(), w,
+                        Layout.Alignment.ALIGN_NORMAL, 1f, 0f, false);
+                int lh = layout.getHeight();
+                if (lh > 0) {
+                    int baseline = layout.getLineBaseline(0);
+                    h = lh;
+                    lineAscent = -baseline;
+                    lineDescent = lh - baseline;
+                }
+            }
+            cachedLineH = h;
+            return h;
+        }
         private int cols = 80;
         private int curRow = 0;
         private int curCol = 0;
@@ -1947,10 +2153,82 @@ public class SshClientActivity extends AppCompatActivity {
         private int cursorBg = 0xFF93A1A1;
         /** 光标是否显示（ESC[?25h/l） */
         private boolean cursorVisible = true;
-        private Object cursorSpan;
+        /** 光标块的底色/反色 span：闪烁时直接改色，不触发整屏重排 */
+        private CursorBlockSpan cursorBgSpan;
+        private CursorTextSpan cursorFgSpan;
+
+        /** 可改色的光标底色 span（BackgroundColorSpan 没有 setter，这里自己实现） */
+        private static final class CursorBlockSpan extends CharacterStyle {
+            int bg;
+
+            CursorBlockSpan(int bg) {
+                this.bg = bg;
+            }
+
+            @Override
+            public void updateDrawState(TextPaint p) {
+                p.bgColor = bg;
+            }
+        }
+
+        /** 可改色的光标前景 span：把光标处字符反色成终端背景色，否则末字符会被盖住 */
+        private static final class CursorTextSpan extends CharacterStyle {
+            int fg;
+
+            CursorTextSpan(int fg) {
+                this.fg = fg;
+            }
+
+            @Override
+            public void updateDrawState(TextPaint p) {
+                p.setColor(fg);
+            }
+        }
 
         private int savedRow = -1;
         private int savedCol = -1;
+
+        /** 滚动区域（DECSTBM CSI r）：vi/vim 分屏、less/man 靠它圈定窗口范围 */
+        private int scrollTop = 0;
+        private int scrollBottom = -1;
+        /** 自动换行（DECAWM ?7h/l）：关掉后行尾字符覆盖最后一格，不换行 */
+        private boolean autoWrap = true;
+        /** 光标形状：0=方块 1=下划线 2=竖线（DECSCUSR / xterm 的 CSI Ps q） */
+        private int cursorShape = 0;
+        /** 括号粘贴模式（?2004h）：远端开启后粘贴文本要带 ESC[200~…ESC[201~ */
+        private boolean bracketedPaste = false;
+        /** 同步输出模式（CSI ?2026h）：期间攒住重绘，结束时一次刷新，避免整屏闪动 */
+        private boolean syncOutput = false;
+        private boolean blinkOn = true;
+        private boolean blinkRunning;
+        private long lastActivityMs;
+        private static final long BLINK_INTERVAL_MS = 530L;
+        private static final long BLINK_IDLE_MS = 1800L;
+        private final Runnable blinkRunnable = new Runnable() {
+            @Override
+            public void run() {
+                if (!blinkRunning) {
+                    return;
+                }
+                if (SystemClock.uptimeMillis() - lastActivityMs > BLINK_IDLE_MS) {
+                    // 空闲下来就停掉闪烁（光标常亮），不再周期性整屏重绘
+                    blinkRunning = false;
+                    blinkOn = true;
+                    applyBlink();
+                    return;
+                }
+                blinkOn = !blinkOn;
+                applyBlink();
+                target.postDelayed(this, BLINK_INTERVAL_MS);
+            }
+        };
+        /** 同步输出兜底：只有开始标记时最多冻结 100ms */
+        private final Runnable syncRelease = () -> {
+            if (syncOutput) {
+                syncOutput = false;
+                scheduleRender();
+            }
+        };
 
         // 字符集状态：ncurses（jtop/htop 等）用 ESC(B 切回 ASCII、ESC)0 切到 DEC 线描集，
         // 再用 SO(0x0E)/SI(0x0F) 在 G1/G0 间切换。不跟踪就会把 B/0 当可见字符、把 q 显示成字母。
@@ -1986,14 +2264,55 @@ public class SshClientActivity extends AppCompatActivity {
         }
 
         private void scheduleRender() {
+            // 同步输出模式（CSI ?2026h）期间攒住重绘，收到 ?2026l 再一次性刷新
+            if (syncOutput) {
+                return;
+            }
             target.removeCallbacks(renderRunner);
             target.post(renderRunner);
+        }
+
+        /** 有输入/输出时唤醒光标闪烁；空闲自动停 */
+        private void noteActivity() {
+            lastActivityMs = SystemClock.uptimeMillis();
+            if (!blinkRunning) {
+                blinkRunning = true;
+                blinkOn = true;
+                applyBlink();
+                target.removeCallbacks(blinkRunnable);
+                target.postDelayed(blinkRunnable, BLINK_INTERVAL_MS);
+            }
+        }
+
+        /** 切换光标闪烁：只改光标 span 颜色并 invalidate，不重建整段文本 */
+        private void applyBlink() {
+            if (cursorBgSpan == null || cursorFgSpan == null) {
+                return;
+            }
+            Object cur = target.getText();
+            if (!(cur instanceof Spannable)) {
+                return;
+            }
+            Spannable s = (Spannable) cur;
+            if (s.getSpanStart(cursorBgSpan) < 0) {
+                return; // span 已随新一轮渲染失效
+            }
+            cursorBgSpan.bg = blinkOn ? cursorBg : defBg;
+            cursorFgSpan.fg = blinkOn ? defBg : defFg;
+            target.invalidate();
+        }
+
+        /** 释放闪烁定时器（Activity 销毁时调用） */
+        void release() {
+            blinkRunning = false;
+            target.removeCallbacks(blinkRunnable);
+            target.removeCallbacks(renderRunner);
         }
 
         private static int pack(int fg, int bg, int flg) {
             int f = fg < 0 ? IDX_DEFAULT : (fg & 511);
             int b = bg < 0 ? IDX_DEFAULT : (bg & 511);
-            return (f << 13) | (b << 4) | (flg & 15);
+            return (f << 14) | (b << 5) | (flg & 31);
         }
 
         private int pack() {
@@ -2016,6 +2335,14 @@ public class SshClientActivity extends AppCompatActivity {
             }
             if (!fullScreenMode) {
                 reflow();
+                scheduleRender();
+            } else {
+                // 全屏程序自绘整屏，跳过重排，但旧行不得宽于新列宽以免折行
+                for (Row r : lines) {
+                    if (r.text.length() > cols) {
+                        r.text.setLength(cols);
+                    }
+                }
                 scheduleRender();
             }
         }
@@ -2146,9 +2473,114 @@ public class SshClientActivity extends AppCompatActivity {
             curCol = 0;
             wrapPending = false;
             pending.setLength(0);
-            cursorSpan = null;
+            cursorBgSpan = null;
+            cursorFgSpan = null;
             cursorVisible = true;
+            savedMainLines = null;
             target.setText("", TextView.BufferType.SPANNABLE);
+        }
+
+        /** 进入 alternate screen：存下主屏幕，另起一块干净网格给全屏程序 */
+        private void saveMainScreen() {
+            savedMainLines = new ArrayList<>(lines);
+            savedMainRow = curRow;
+            savedMainCol = curCol;
+            savedMainWrap = wrapPending;
+            savedMainCursorVisible = cursorVisible;
+            savedMainScrollTop = scrollTop;
+            savedMainScrollBottom = scrollBottom;
+            lines.clear();
+            lines.add(new Row());
+            curRow = 0;
+            curCol = 0;
+            wrapPending = false;
+            scrollTop = 0;
+            scrollBottom = -1;
+        }
+
+        /** 退出 alternate screen：恢复主屏幕，避免全屏画面与后续 shell 输出混在一起 */
+        private void restoreMainScreen() {
+            if (savedMainLines != null) {
+                lines = savedMainLines;
+                savedMainLines = null;
+                curRow = savedMainRow;
+                curCol = savedMainCol;
+                wrapPending = savedMainWrap;
+                cursorVisible = savedMainCursorVisible;
+                scrollTop = savedMainScrollTop;
+                scrollBottom = savedMainScrollBottom;
+            } else {
+                lines.clear();
+                lines.add(new Row());
+                curRow = 0;
+                curCol = 0;
+                wrapPending = false;
+                scrollTop = 0;
+                scrollBottom = -1;
+            }
+        }
+
+        /** 滚动区域顶行 */
+        private int regionTop() {
+            int last = Math.max(0, lines.size() - 1);
+            return Math.max(0, Math.min(scrollTop, last));
+        }
+
+        /** 滚动区域底行（含）。未设置时取屏幕底边 */
+        private int regionBottom() {
+            int last = (fullScreenMode && screenRows > 0) ? screenRows - 1 : lines.size() - 1;
+            int b = (scrollBottom < 0) ? last : Math.min(scrollBottom, last);
+            if (b < regionTop()) {
+                b = regionTop();
+            }
+            return b;
+        }
+
+        /** 区域内向上滚动 n 行 */
+        private void scrollRegionUp(int n) {
+            int top = regionTop();
+            int bottom = regionBottom();
+            if (bottom <= top || n <= 0) {
+                return;
+            }
+            n = Math.min(n, bottom - top + 1);
+            ensureRow(bottom);
+            for (int k = 0; k < n; k++) {
+                lines.remove(top);
+                lines.add(bottom, new Row());
+            }
+            if (curRow >= top && curRow <= bottom) {
+                curRow = Math.max(top, curRow - n);
+            }
+        }
+
+        /** 区域内向下滚动 n 行 */
+        private void scrollRegionDown(int n) {
+            int top = regionTop();
+            int bottom = regionBottom();
+            if (bottom <= top || n <= 0) {
+                return;
+            }
+            n = Math.min(n, bottom - top + 1);
+            ensureRow(bottom);
+            for (int k = 0; k < n; k++) {
+                lines.remove(bottom);
+                lines.add(top, new Row());
+            }
+            if (curRow >= top && curRow <= bottom) {
+                curRow = Math.min(bottom, curRow + n);
+            }
+        }
+
+        /** 光标形状：3/4 下划线，5/6 竖线，其余方块 */
+        private void setCursorShape(int ps) {
+            if (ps == 3 || ps == 4) {
+                cursorShape = 1;
+            } else if (ps == 5 || ps == 6) {
+                cursorShape = 2;
+            } else {
+                cursorShape = 0;
+            }
         }
 
         private void ensureRow(int i) {
@@ -2180,7 +2612,11 @@ public class SshClientActivity extends AppCompatActivity {
                 if (i > 0) {
                     out.append('\n');
                 }
-                out.append(r.text, 0, len);
+                for (int k = 0; k < len; k++) {
+                    if ((r.st(k) & F_CONT) == 0) {
+                        out.append(r.text.charAt(k));
+                    }
+                }
             }
             return out.toString();
         }
@@ -2188,6 +2624,7 @@ public class SshClientActivity extends AppCompatActivity {
         void feed(String chunk) {
             String data = pending.length() == 0 ? chunk : pending + chunk;
             pending.setLength(0);
+            noteActivity();
             int i = 0;
             int n = data.length();
             while (i < n) {
@@ -2208,9 +2645,15 @@ public class SshClientActivity extends AppCompatActivity {
                 } else if (c == '\n') {
                     // 换行：下一行；\r\n 由 \r + 这里共同完成
                     wrapPending = false;
-                    curRow++;
-                    ensureRow(curRow);
-                    trimOverflow();
+                    // 全屏程序在屏幕底边换行应滚屏，撑高网格会让整屏错一行
+                    if (fullScreenMode && regionBottom() > regionTop()
+                            && curRow >= regionBottom()) {
+                        scrollRegionUp(1);
+                    } else {
+                        curRow++;
+                        ensureRow(curRow);
+                        trimOverflow();
+                    }
                     i++;
                 } else if (c == '\b' || c == 0x7F) {
                     if (curCol > 0) {
@@ -2279,6 +2722,19 @@ public class SshClientActivity extends AppCompatActivity {
             }
         }
 
+        /** 东亚全角字符在等宽字体里占两列；按一列排版会让 jtop/中文输出整行右移错列 */
+        private static boolean isWideChar(char c) {
+            return (c >= 0x1100 && c <= 0x115F)
+                    || c == 0x2329 || c == 0x232A
+                    || (c >= 0x2E80 && c <= 0xA4CF && c != 0x303F)
+                    || (c >= 0xAC00 && c <= 0xD7A3)
+                    || (c >= 0xF900 && c <= 0xFAFF)
+                    || (c >= 0xFE10 && c <= 0xFE19)
+                    || (c >= 0xFE30 && c <= 0xFE6F)
+                    || (c >= 0xFF00 && c <= 0xFF60)
+                    || (c >= 0xFFE0 && c <= 0xFFE6);
+        }
+
         private void putChar(char c) {
             if (wrapPending) {
                 // 满行后延迟换行：下一个可打印字符落到新行首。
@@ -2291,34 +2747,138 @@ public class SshClientActivity extends AppCompatActivity {
                 trimOverflow();
             }
             ensureRow(curRow);
-            lines.get(curRow).set(curCol, c, pack());
-            curCol++;
+            boolean wide = isWideChar(c);
+            if (wide && curCol + 1 >= cols) {
+                if (!autoWrap) {
+                    // 关闭自动换行时行尾放不下宽字符，直接丢弃，避免跨行撕裂
+                    return;
+                }
+                // 行尾剩余不足两格，宽字符整体挪到下一行，避免跨行撕裂
+                lines.get(curRow).softWrap = true;
+                curCol = 0;
+                curRow++;
+                ensureRow(curRow);
+                trimOverflow();
+            }
+            Row r = lines.get(curRow);
+            int s = pack();
+            r.set(curCol, c, s);
+            if (wide) {
+                r.set(curCol + 1, ' ', s | F_CONT);
+                curCol += 2;
+            } else {
+                curCol += 1;
+            }
             if (curCol >= cols) {
                 curCol = cols - 1;
-                wrapPending = true;
+                // 关闭自动换行（vim 用 CSI ?7l）时，行尾字符覆盖最后一格、光标停在原地
+                if (autoWrap) {
+                    wrapPending = true;
+                }
             }
+        }
+
+        /** 单格字符相对 ASCII 的压缩比例，只测一次并缓存（同字体下与字号无关） */
+        private float charScale(Paint paint, char c, float baseW) {
+            Float cached = charScaleCache.get(c);
+            if (cached != null) {
+                return cached;
+            }
+            float w = paint.measureText(String.valueOf(c));
+            float s = (w > baseW * 1.04f && w > 0) ? baseW / w : 1f;
+            charScaleCache.put(c, s);
+            return s;
         }
 
         /** 一次性 setText 写入，避免多次文本变更导致闪动或排版不更新 */
         private void render() {
             int rows = renderRows();
+            // 全屏程序以整屏为界：超出屏幕高度时卷掉顶部旧行，避免一直渲染旧内容
+            if (fullScreenMode && screenRows > 0) {
+                int limit = Math.min(screenRows, MAX_ROWS);
+                while (lines.size() > limit) {
+                    lines.remove(0);
+                    curRow--;
+                }
+                if (curRow < 0) curRow = 0;
+            }
             while (lines.size() < rows) {
                 lines.add(new Row());
             }
 
             SpannableStringBuilder out = new SpannableStringBuilder();
-            int[] rowStart = new int[rows];
+            Paint paint = target.getPaint();
+            float baseW = paint.measureText("M");
+            int lineH = fullScreenMode ? lineHeight() : 0;
+
+            // 先定位光标单元格：空行/行尾也要有格子承载光标，
+            // 否则 vi 在空行或行尾完全看不到光标位置
+            int curLine = -1, curCell = -1;
+            float curCellScale = 1f;
+            if (cursorVisible && curRow >= 0 && curRow < rows
+                    && curRow < lines.size()) {
+                Row cr = lines.get(curRow);
+                int need = Math.min(cols, curCol + 1);
+                if (cr.text.length() < need) {
+                    cr.ensure(need);
+                }
+                int clen = Math.min(cr.text.length(), cols);
+                int col = Math.min(curCol, clen);
+                if (col < clen && (cr.st(col) & F_CONT) != 0) {
+                    col--; // 光标落在宽字符续格：退回宽字符本身
+                }
+                if (col >= clen && col > 0) {
+                    col--;
+                }
+                if (col >= 0 && col < clen) {
+                    curLine = curRow;
+                    curCell = col;
+                }
+            }
+
             for (int i = 0; i < rows; i++) {
                 if (i > 0) {
                     out.append('\n');
                 }
-                rowStart[i] = out.length();
-                out.append(lines.get(i).text);
+                int base = out.length();
+                renderRowStart[i] = base;
+                Row r = lines.get(i);
+                int len = Math.min(r.text.length(), cols);
+                int[] map = renderMaps[i];
+                if (map == null || map.length < len + 1) {
+                    map = renderMaps[i] = new int[len + 1];
+                }
+                for (int col = 0; col < len; col++) {
+                    map[col] = out.length() - base;
+                    // 宽字符已自带两格宽度，跳过它的续格空格，列与显示宽度才能对齐
+                    if ((r.st(col) & F_CONT) == 0) {
+                        char c = r.text.charAt(col);
+                        int at = out.length();
+                        out.append(c);
+                        // 把回退变宽的方块/线描符号压回一格，避免整行超宽触发自动折行
+                        float scale = (baseW > 0 && !isWideChar(c)) ? charScale(paint, c, baseW) : 1f;
+                        if (i == curLine && col == curCell) {
+                            // 光标格改由光标装饰 span 绘制，缩放交给它处理，避免宽度算两次
+                            curCellScale = scale;
+                        } else if (scale < 0.98f) {
+                            out.setSpan(new ScaleXSpan(scale), at, at + 1,
+                                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                        }
+                    }
+                }
+                map[len] = out.length() - base;
+                if (lineH > 0 && out.length() > base) {
+                    FixedLineHeightSpan ls = lineSpans[i];
+                    ls.ascent = lineAscent;
+                    ls.descent = lineDescent;
+                    out.setSpan(ls, base, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                }
             }
             for (int i = 0; i < rows; i++) {
                 Row r = lines.get(i);
-                int base = rowStart[i];
-                int len = r.text.length();
+                int base = renderRowStart[i];
+                int[] map = renderMaps[i];
+                int len = Math.min(r.text.length(), cols);
                 int col = 0;
                 while (col < len) {
                     int s = r.st(col);
@@ -2327,28 +2887,105 @@ public class SshClientActivity extends AppCompatActivity {
                         j++;
                     }
                     if (s != DEFAULT_PACKED) {
-                        applyStyle(out, base + col, base + j, s);
+                        int from = base + map[col];
+                        int to = base + map[j];
+                        if (to > from) {
+                            applyStyle(out, from, to, s);
+                        }
                     }
                     col = j;
                 }
             }
-            // 隐藏时不画；行尾高亮末字符，不插空格以免后续行 span 错位
-            if (cursorVisible && curRow < rows) {
-                Row r = lines.get(curRow);
-                int col = Math.min(curCol, r.text.length());
-                if (col >= r.text.length() && col > 0) {
-                    col--;
+            // 隐藏时不画；行尾高亮末字符，不插空格以免后续行 span 错位。
+            // 光标块底色等于默认文字前景色，因此必须把该字符前景反色成终端背景色，
+            // 否则同色叠加会把光标下的最后一个字符完全盖住。
+            if (curLine >= 0) {
+                Row r = lines.get(curLine);
+                int len = Math.min(r.text.length(), cols);
+                int[] map = renderMaps[curLine];
+                int curPos = renderRowStart[curLine] + map[curCell];
+                if (curPos < renderRowStart[curLine] + map[len]) {
+                    if (cursorShape == 0) {
+                        // 方块光标：整格反色
+                        cursorBgSpan = new CursorBlockSpan(blinkOn ? cursorBg : defBg);
+                        cursorFgSpan = new CursorTextSpan(blinkOn ? defBg : defFg);
+                        out.setSpan(cursorBgSpan, curPos, curPos + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                        out.setSpan(cursorFgSpan, curPos, curPos + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    } else {
+                        // 下划线/竖线光标：字符照常显示，只在格内补光标形状
+                        int thickness = Math.max(2, Math.round(paint.getTextSize() * 0.1f));
+                        out.setSpan(new CursorDecorationSpan(cursorShape, cursorBg, thickness,
+                                        curCellScale),
+                                curPos, curPos + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    }
+                } else {
+                    cursorBgSpan = null;
+                    cursorFgSpan = null;
                 }
-                if (col < r.text.length()) {
-                    int curPos = rowStart[curRow] + col;
-                    cursorSpan = new BackgroundColorSpan(cursorBg);
-                    out.setSpan(cursorSpan, curPos, curPos + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                }
+            } else {
+                cursorBgSpan = null;
+                cursorFgSpan = null;
             }
             target.setText(out, TextView.BufferType.SPANNABLE);
             if (afterRender != null) {
                 afterRender.run();
             }
+        }
+
+        /** 光标形状装饰：套在字符上，字符自己画，宽度按缩放比例折算保持对齐 */
+        private static final class CursorDecorationSpan extends ReplacementSpan {
+            private final int mode;          // 1=下划线 2=竖线
+            private final int color;
+            private final int thickness;
+            private final float scale;
+            private final Paint fill = new Paint();
+
+            CursorDecorationSpan(int mode, int color, int thickness, float scale) {
+                this.mode = mode;
+                this.color = color;
+                this.thickness = thickness;
+                this.scale = (scale > 0.05f && scale < 1f) ? scale : 1f;
+                fill.setColor(color);
+                fill.setStyle(Paint.Style.FILL);
+            }
+
+            @Override
+            public int getSize(Paint p, CharSequence t, int start, int end,
+                    Paint.FontMetricsInt fm) {
+                int w = Math.round(p.measureText(t, start, end) * scale);
+                if (fm != null) {
+                    Paint.FontMetricsInt src = p.getFontMetricsInt();
+                    fm.ascent = src.ascent;
+                    fm.descent = src.descent;
+                    fm.top = src.top;
+                    fm.bottom = src.bottom;
+                }
+                return w;
+            }
+
+            @Override
+            public void draw(Canvas canvas, CharSequence t, int start, int end, float x,
+                    int top, int y, int bottom, Paint p) {
+                canvas.save();
+                if (scale != 1f) {
+                    canvas.scale(scale, 1f, x, y);
+                }
+                canvas.drawText(t, start, end, x, y, p);
+                canvas.restore();
+                float w = p.measureText(t, start, end) * scale;
+                if (mode == 1) {
+                    // 下划线：贴在格底
+                    canvas.drawRect(x, bottom - thickness, x + w, bottom, fill);
+                } else {
+                    // 竖线：贴在格左
+                    canvas.drawRect(x, top, x + thickness, bottom, fill);
+                }
+            }
+        }
+
+        /** 远端是否开启了括号粘贴模式 */
+        boolean isBracketedPaste() {
+            return bracketedPaste;
         }
 
         /** 渲染行数：去掉尾部空行，但至少显示到光标行 */
@@ -2370,8 +3007,8 @@ public class SshClientActivity extends AppCompatActivity {
             boolean italic = (packed & F_ITALIC) != 0;
             boolean underline = (packed & F_UNDERLINE) != 0;
             boolean inverse = (packed & F_INVERSE) != 0;
-            int fgN = (packed >> 13) & 511;
-            int bgN = (packed >> 4) & 511;
+            int fgN = (packed >> 14) & 511;
+            int bgN = (packed >> 5) & 511;
             int fg = fgN == IDX_DEFAULT ? defFg : paletteColor(fgN);
             int bg = bgN == IDX_DEFAULT ? defBg : paletteColor(bgN);
             if (inverse) {
@@ -2438,6 +3075,10 @@ public class SshClientActivity extends AppCompatActivity {
                     curCol = savedCol;
                     ensureRow(curRow);
                 }
+            } else if (kind == 'c') {
+                // ESC c：主设备属性查询，回一个最小实现让 vi 继续
+                sendReply("\u001b[?1;2c");
+                return i + 2;
             } else if (kind == '(' || kind == ')' || kind == '*' || kind == '+') {
                 // 字符集指定 ESC ( X / ESC ) X（G0/G1），是三字节序列：
                 // 必须连第三个字节一起吞掉，否则 B/0 会作为可见字符漏到屏幕上。
@@ -2459,17 +3100,42 @@ public class SshClientActivity extends AppCompatActivity {
 
         /** CSI 最终字节分发：颜色、光标定位/移动、行编辑 */
         private void applyCsi(String data, int start, int end, char finalChar) {
-            // '?' 开头的私有模式序列（如 ?25l 隐藏光标、?2004h 括号粘贴）直接忽略
+            // '?' 开头的私有模式序列（?25l 隐藏光标、?2004h 括号粘贴、?7l 关闭自动换行等）
             if (start < end && data.charAt(start) == '?') {
-                // 但 alternate screen 切换必须识别：全屏程序进入/退出时据此切换滚动策略
-                String priv = data.substring(start, end);
-                if (priv.equals("25")) {
-                    // ?25l/h：光标显隐
+                // 私有模式：去掉前导 '?' 再比较，避免 "?250" 之类被误判成 "?25"
+                String modes = data.substring(start + 1, end);
+                if (modes.equals("25")) {
+                    // ?25l/h：光标显隐。vim 重绘整屏时隐藏光标、定位完成后才显示
                     cursorVisible = finalChar == 'h';
-                } else if (priv.contains("1049") || priv.contains("47")) {
+                } else if (modes.equals("7")) {
+                    // ?7l/h：自动换行开关，关掉后行尾字符覆盖最后一格、光标不动
+                    autoWrap = finalChar == 'h';
+                    if (!autoWrap) {
+                        wrapPending = false;
+                    }
+                } else if (modes.equals("2004")) {
+                    // ?2004h/l：括号粘贴模式
+                    bracketedPaste = finalChar == 'h';
+                } else if (modes.equals("2026")) {
+                    // ?2026h/l：同步输出。期间不重绘，结束时一次刷新，避免整屏闪动
+                    target.removeCallbacks(syncRelease);
+                    if (finalChar == 'h') {
+                        syncOutput = true;
+                        target.postDelayed(syncRelease, 100);
+                    } else {
+                        syncOutput = false;
+                        scheduleRender();
+                    }
+                } else if (modes.equals("1049") || modes.equals("1047")
+                        || modes.equals("47")) {
                     boolean next = finalChar == 'h';
                     if (next != fullScreenMode) {
                         fullScreenMode = next;
+                        if (next) {
+                            saveMainScreen();
+                        } else {
+                            restoreMainScreen();
+                        }
                         if (listener != null) {
                             listener.onChanged(next);
                         }
@@ -2507,10 +3173,12 @@ public class SshClientActivity extends AppCompatActivity {
                     curRow = Math.min(MAX_ROWS - 1, curRow + Math.max(1, p0));
                     ensureRow(curRow);
                     curCol = 0;
+                    wrapPending = false;
                     break;
                 case 'F':
                     curRow = Math.max(0, curRow - Math.max(1, p0));
                     curCol = 0;
+                    wrapPending = false;
                     break;
                 case 'G':
                 case '`':
@@ -2522,6 +3190,7 @@ public class SshClientActivity extends AppCompatActivity {
                     // 否则 jtop/htop 按行号重绘时全被钳到第 0 行。
                     curRow = Math.min(MAX_ROWS - 1, Math.max(0, Math.max(1, p0) - 1));
                     ensureRow(curRow);
+                    wrapPending = false;
                     break;
                 case 'H':
                 case 'f': {
@@ -2535,17 +3204,19 @@ public class SshClientActivity extends AppCompatActivity {
                     break;
                 }
                 case 'K': {
+                    wrapPending = false;
                     Row r = lines.get(Math.min(curRow, lines.size() - 1));
                     if (p0 == 0) {
                         r.blank(curCol, cols);
                     } else if (p0 == 1) {
-                        r.blank(0, curCol + 1);
+                        r.blank(0, Math.min(cols, curCol + 1));
                     } else {
                         r.blank(0, cols);
                     }
                     break;
                 }
                 case 'J': {
+                    wrapPending = false;
                     if (p0 == 2 || p0 == 3) {
                         lines.clear();
                         lines.add(new Row());
@@ -2565,27 +3236,33 @@ public class SshClientActivity extends AppCompatActivity {
                             lines.set(k, new Row());
                         }
                         Row r = lines.get(Math.min(curRow, lines.size() - 1));
-                        r.blank(0, curCol + 1);
+                        r.blank(0, Math.min(cols, curCol + 1));
                     }
                     break;
                 }
                 case 'P': {
                     // DCH：删除光标处 n 个字符，右侧整体左移。
                     // bash readline 回退到更短的历史行时用它删多余字符。
+                    wrapPending = false;
                     lines.get(Math.min(curRow, lines.size() - 1))
                             .deleteCells(curCol, Math.max(1, p0));
                     break;
                 }
                 case '@': {
-                    // ICH：光标处插入 n 个空格，原有内容右移
-                    lines.get(Math.min(curRow, lines.size() - 1))
-                            .insertBlanks(curCol, Math.max(1, p0));
+                    // ICH：插入 n 个空格，原有内容右移；超列宽部分丢弃，避免折行
+                    wrapPending = false;
+                    Row r = lines.get(Math.min(curRow, lines.size() - 1));
+                    r.insertBlanks(curCol, Math.max(1, p0));
+                    if (r.text.length() > cols) {
+                        r.text.setLength(cols);
+                    }
                     break;
                 }
                 case 'X': {
                     // ECH：从光标起 n 个格子用空格覆盖
+                    wrapPending = false;
                     Row r = lines.get(Math.min(curRow, lines.size() - 1));
-                    r.blank(curCol, curCol + Math.max(1, p0));
+                    r.blank(curCol, Math.min(cols, curCol + Math.max(1, p0)));
                     break;
                 }
                 case 's':
@@ -2593,12 +3270,92 @@ public class SshClientActivity extends AppCompatActivity {
                     savedCol = curCol;
                     break;
                 case 'u':
-                    if (savedRow >= 0) {
+                    if (p.length > 0 && p[0] > 0) {
+                        // DECSCUSR：带参数时是光标形状，无参数才是恢复光标位置
+                        setCursorShape(p[0]);
+                    } else if (savedRow >= 0) {
                         curRow = savedRow;
                         curCol = savedCol;
                         ensureRow(curRow);
                     }
                     break;
+                case 'q':
+                    // xterm 光标形状：CSI Ps q（DECSCUSR 的变体）
+                    if (p.length > 0) {
+                        setCursorShape(p[0]);
+                    }
+                    break;
+                case 'r': {
+                    // DECSTBM：设置滚动区域（1 基，含首尾），vi/vim 分屏靠它圈定窗口
+                    int top = p0 > 0 ? p0 - 1 : 0;
+                    int bottom = (p.length > 1 && p1 > 0) ? p1 - 1 : -1;
+                    if (bottom < 0 || bottom > top) {
+                        scrollTop = Math.max(0, top);
+                        scrollBottom = bottom;
+                        // 设置区域后光标回到屏幕左上角（xterm 行为，origin 关闭时）
+                        curRow = 0;
+                        curCol = 0;
+                        ensureRow(curRow);
+                        wrapPending = false;
+                    }
+                    break;
+                }
+                case 'L': {
+                    // IL：在光标行插入 n 个空行（只在滚动区域内生效）
+                    int top = regionTop();
+                    int bottom = regionBottom();
+                    if (curRow >= top && curRow <= bottom) {
+                        ensureRow(bottom);
+                        int n = Math.max(1, p0);
+                        for (int k = 0; k < n; k++) {
+                            lines.add(curRow, new Row());
+                            if (bottom + 1 < lines.size()) {
+                                lines.remove(bottom + 1);
+                            }
+                        }
+                    }
+                    break;
+                }
+                case 'M': {
+                    // DL：删除光标行的 n 行（只在滚动区域内生效）
+                    int top = regionTop();
+                    int bottom = regionBottom();
+                    if (curRow >= top && curRow <= bottom) {
+                        ensureRow(bottom);
+                        int n = Math.max(1, p0);
+                        for (int k = 0; k < n; k++) {
+                            if (curRow < lines.size()) {
+                                lines.remove(curRow);
+                            }
+                            // 删掉的行由区域底部的一行空行顶上
+                            lines.add(Math.min(bottom, lines.size()), new Row());
+                        }
+                    }
+                    break;
+                }
+                case 'S':
+                    // SU：区域上滚 n 行
+                    scrollRegionUp(Math.max(1, p0));
+                    break;
+                case 'T':
+                    // SD：区域下滚 n 行
+                    scrollRegionDown(Math.max(1, p0));
+                    break;
+                case 'n': {
+                    // DSR：光标位置报告，vi 启动时会问，不答就一直等
+                    if (p0 == 6) {
+                        sendReply("\u001b[" + (curRow + 1) + ";" + (curCol + 1) + "R");
+                    } else if (p0 == 5) {
+                        sendReply("\u001b[0n");
+                    }
+                    break;
+                }
+                case 'c': {
+                    // DA：设备属性。ESC[>c 是主/次要属性查询，分别回不同格式
+                    boolean secondary = start < end && data.charAt(start) == '>';
+                    sendReply(secondary ? "\u001b[>0;95;0c" : "\u001b[?1;2c");
+                    break;
+                }
                 default:
                     break;
             }

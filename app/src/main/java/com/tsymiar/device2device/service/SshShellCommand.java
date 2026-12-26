@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.os.Build;
 import android.os.Process;
 import android.os.StatFs;
+import android.os.SystemClock;
 import android.util.Log;
 
 import com.tsymiar.device2device.utils.Utils;
@@ -20,7 +21,6 @@ import org.apache.sshd.server.command.Command;
 
 import java.io.BufferedOutputStream;
 import java.io.BufferedReader;
-import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FilterOutputStream;
 import java.io.FileInputStream;
@@ -114,6 +114,8 @@ class SshShellCommand implements Command, Runnable {
     private final List<String> historyCmds = new ArrayList<>();
     private int historyIdx = 0;
     private String historyDraft = "";
+    /** 当前命令行里灰色联想后缀的显示长度：追加字符时用来把光标挪过它 */
+    private int lastHintLen = 0;
     /** 沙箱 cwd 探针（guest 路径，本会话唯一）：命令结束后由子 shell 写入最终 pwd */
     private final String sandboxCwdProbe = "/tmp/.d2d_cwd_" + Long.toHexString(System.nanoTime());
 
@@ -458,6 +460,7 @@ class SshShellCommand implements Command, Runnable {
                     } catch (IOException ignored) {
                     }
                 }
+                lastHintLen = 0;
                 if (echoChars) {
                     // 清掉可能显示的灰色联想后缀后再换行
                     o.print("\r\033[K");
@@ -480,6 +483,7 @@ class SshShellCommand implements Command, Runnable {
                 return line;
             }
             if (c == 0x03) { // Ctrl-C：放弃当前行
+                lastHintLen = 0;
                 if (echoChars) {
                     o.print("\r\033[K^C\r\n");
                     o.flush();
@@ -600,8 +604,8 @@ class SshShellCommand implements Command, Runnable {
                 sb.append((char) c);
                 cursor++;
                 if (echoChars) {
-                    // 每次输入后重绘并更新灰色联想后缀
-                    redrawLine(o, true, sb, cursor);
+                    // 行尾追加只回显这个字符并刷新后缀，不再整行重画
+                    echoAppend(o, sb, (char) c);
                 }
             } else {
                 sb.insert(cursor, (char) c);
@@ -705,6 +709,7 @@ class SshShellCommand implements Command, Runnable {
     /** 清行并重绘提示符 + 当前命令行 + 灰色行内联想后缀，再把光标移到 cursor */
     private void redrawLine(PrintStream o, boolean echo, StringBuilder sb, int cursor) {
         if (!echo) {
+            lastHintLen = 0;
             return;
         }
         o.print("\r\033[K");
@@ -717,10 +722,33 @@ class SshShellCommand implements Command, Runnable {
             o.print(hint);
             o.print("\033[0m");
             o.print("\033[" + hint.length() + "D");
+            lastHintLen = hint.length();
+        } else {
+            lastHintLen = 0;
         }
         int back = sb.length() - cursor;
         if (back > 0) {
             o.print("\033[" + back + "D");
+        }
+        o.flush();
+    }
+
+    /** 行尾追加一个字符的快速回显：挪过后缀、输出该字符、补上新后缀 */
+    private void echoAppend(PrintStream o, StringBuilder sb, char c) {
+        if (lastHintLen > 0) {
+            o.print("\033[" + lastHintLen + "D");
+        }
+        o.print(c);
+        int cursor = sb.length();
+        String hint = inlineHint(sb, cursor);
+        if (hint != null && !hint.isEmpty()) {
+            o.print("\033[38;5;244m");
+            o.print(hint);
+            o.print("\033[0m");
+            o.print("\033[" + hint.length() + "D");
+            lastHintLen = hint.length();
+        } else {
+            lastHintLen = 0;
         }
         o.flush();
     }
@@ -900,7 +928,7 @@ class SshShellCommand implements Command, Runnable {
      * 沙箱内可联想命令/脚本目录：系统 PATH 目录 + 登录 profile 中 PATH 项
      * + $HOME/.local/bin、$HOME/bin、~/.hermes/bin 等脚本目录。
      */
-    private List<File> sandboxExecDirs(File root) {
+    private List<File> sandboxExecDirsScan(File root) {
         List<File> dirs = new ArrayList<>();
         String[] defaults = {
                 "bin", "sbin", "usr/bin", "usr/sbin", "usr/local/bin", "usr/local/sbin",
@@ -976,17 +1004,79 @@ class SshShellCommand implements Command, Runnable {
         dirs.add(dir);
     }
 
-    private static void addExecutables(File dir, String prefix, List<String> out) {
-        File[] files = dir != null ? dir.listFiles() : null;
-        if (files == null) {
+    /** 可执行文件候选：走目录快照缓存，避免每键列盘 */
+    private void addExecutables(File dir, String prefix, List<String> out) {
+        DirSnapshot snap = dirSnapshot(dir);
+        if (snap == null) {
             return;
         }
-        for (File f : files) {
-            String name = f.getName();
-            if (name.startsWith(prefix) && !f.isDirectory()) {
+        for (int i = 0; i < snap.names.size(); i++) {
+            String name = snap.names.get(i);
+            if (name.startsWith(prefix) && !snap.dirs.get(i)) {
                 addCandidate(out, name);
             }
         }
+    }
+
+    /** 目录列表快照：行内联想每键都要列目录，缓存 1.5s 避免每键磁盘 I/O */
+    private static final class DirSnapshot {
+        final long time;
+        final List<String> names = new ArrayList<>();
+        final List<Boolean> dirs = new ArrayList<>();
+
+        DirSnapshot(long time) {
+            this.time = time;
+        }
+    }
+
+    private static final long DIR_CACHE_TTL_MS = 1500L;
+    private final Map<String, DirSnapshot> dirCache = new HashMap<>();
+
+    /** 取目录快照，缓存不命中才列目录 */
+    private DirSnapshot dirSnapshot(File dir) {
+        if (dir == null) {
+            return null;
+        }
+        String key = dir.getAbsolutePath();
+        long now = SystemClock.uptimeMillis();
+        DirSnapshot snap = dirCache.get(key);
+        if (snap != null && now - snap.time < DIR_CACHE_TTL_MS) {
+            return snap;
+        }
+        snap = new DirSnapshot(now);
+        File[] files = dir.listFiles();
+        if (files != null) {
+            Arrays.sort(files, new Comparator<File>() {
+                @Override
+                public int compare(File a, File b) {
+                    return a.getName().compareTo(b.getName());
+                }
+            });
+            for (File f : files) {
+                snap.names.add(f.getName());
+                snap.dirs.add(f.isDirectory());
+            }
+        }
+        if (dirCache.size() > 64) {
+            dirCache.clear();
+        }
+        dirCache.put(key, snap);
+        return snap;
+    }
+
+    /** 沙箱可执行目录列表同样缓存，避免每键读 profile 文件 */
+    private List<File> sandboxExecDirsCache;
+    private long sandboxExecDirsTime;
+
+    private List<File> sandboxExecDirs(File root) {
+        long now = SystemClock.uptimeMillis();
+        if (sandboxExecDirsCache != null && now - sandboxExecDirsTime < DIR_CACHE_TTL_MS) {
+            return sandboxExecDirsCache;
+        }
+        List<File> dirs = sandboxExecDirsScan(root);
+        sandboxExecDirsCache = dirs;
+        sandboxExecDirsTime = now;
+        return dirs;
     }
 
     private static void addCandidate(List<String> out, String name) {
@@ -1033,25 +1123,19 @@ class SshShellCommand implements Command, Runnable {
                 baseDir = new File(state.cwd, dirPart);
             }
         }
-        File[] files = baseDir != null ? baseDir.listFiles() : null;
-        if (files == null) {
+        DirSnapshot snap = dirSnapshot(baseDir);
+        if (snap == null) {
             return out;
         }
-        Arrays.sort(files, new Comparator<File>() {
-            @Override
-            public int compare(File a, File b) {
-                return a.getName().compareTo(b.getName());
-            }
-        });
-        for (File f : files) {
-            String name = f.getName();
+        for (int i = 0; i < snap.names.size(); i++) {
+            String name = snap.names.get(i);
             if (!name.startsWith(namePrefix)) {
                 continue;
             }
             if (!namePrefix.startsWith(".") && name.startsWith(".")) {
                 continue; // 隐藏文件需显式输入 . 才补全
             }
-            out.add(dirPart + name + (f.isDirectory() ? "/" : ""));
+            out.add(dirPart + name + (snap.dirs.get(i) ? "/" : ""));
         }
         return out;
     }
@@ -2917,7 +3001,6 @@ class SshShellCommand implements Command, Runnable {
      */
     /** 把字面 \033[ / \e[ / \x1b[ 转成真实 ESC [ */
     private static class AnsiTextFilterOutputStream extends FilterOutputStream {
-        private static final String ESC_CSI = "\033[";
         private static final String OCT_CSI = "\\033[";
         private static final String E_CSI = "\\e[";
         private static final String HEX_CSI = "\\x1b[";
