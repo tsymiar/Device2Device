@@ -16,12 +16,15 @@
         <item name="android:textStyle">bold</item>
     </style>
 
+    <!-- Spinner 下拉项文字的公共部分：竖排居中、单行、超长省略。
+         收起态与展开态只在高度、内边距和文字色上不同，都从这里继承。 -->
+
+    <!-- 行情页的 Spinner 项：文字色随日间 / 夜间 -->
+
     <!-- 文件浏览器：Material 组件（FAB / MaterialButton）要求 MaterialComponents 主题，
-         同时沿用应用本身的品牌色与日夜间切换 -->
-    <!--
-      文件浏览器以「半屏侧边菜单」的形态出现：窗口透明贴右边，
-      宽度在 Activity 里按屏幕比例设置（见 FileBrowserActivity.applyPanelWindow）。
-    -->
+         同时沿用应用本身的品牌色与日夜间切换。
+         它以「半屏侧边菜单」的形态出现：窗口透明贴右边，
+         宽度在 Activity 里按屏幕比例设置（见 FileBrowserActivity.applyPanelWindow）。 -->
     <style name="FileBrowserPanelTheme" parent="Theme.MaterialComponents.DayNight.NoActionBar">
         <item name="colorPrimary">@color/colorPrimary</item>
         <item name="colorPrimaryDark">@color/colorPrimaryDark</item>
@@ -152,5 +155,16 @@
         <item name="colorPrimaryDark">@color/wave_primary_dark</item>
         <item name="colorAccent">@color/wave_accent</item>
         <item name="android:statusBarColor">@color/wave_primary_dark</item>
+    </style>
+    <!-- Spinner 下拉项文字的公共部分：竖排居中、单行、超长省略 -->
+    <style name="SpinnerItem">
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:singleLine">true</item>
+        <item name="android:ellipsize">end</item>
+        <item name="android:textSize">12sp</item>
+        <item name="android:textColor">@color/ui_text</item>
+    </style>
+    <style name="SpinnerItemMarket" parent="SpinnerItem">
+        <item name="android:textColor">@color/market_text</item>
     </style>
 </resources>

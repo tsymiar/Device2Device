@@ -1,13 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <TextView xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    style="@style/SpinnerItem"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:gravity="center_vertical"
     android:paddingStart="4dp"
     android:paddingEnd="36dp"
-    android:textColor="@color/ui_text"
     android:textSize="14sp"
-    android:singleLine="true"
-    android:ellipsize="end"
     app:drawableEndCompat="@drawable/ic_dropdown_arrow" />

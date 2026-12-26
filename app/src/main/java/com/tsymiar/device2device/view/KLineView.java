@@ -652,9 +652,10 @@ public class KLineView extends View {
             mAxisTop = mMainRect.bottom;
             return;
         }
-        float mainRatio = landscape ? 0.68f : 0.75f;
+        // 副图只做紧凑参考，把更多高度让给主图 K 线
+        float mainRatio = landscape ? 0.76f : 0.83f;
         float mainH = Math.max(dp(landscape ? 48 : 70), rest * mainRatio);
-        float panelH = Math.max(dp(landscape ? 26 : 34), rest - mainH);
+        float panelH = Math.max(dp(landscape ? 22 : 26), rest - mainH);
         if (mainH + panelH > rest) mainH = rest - panelH;
         mMainRect.set(padL, top, w - padR, top + mainH);
         mPanelRect.set(padL, top + mainH + gap, w - padR, top + mainH + gap + panelH);
@@ -1361,8 +1362,37 @@ public class KLineView extends View {
                 }
             }
         }
-        // 密集视图：K 线旁只保留三角/圆点，文字放到选中 K 线的详情浮窗里
+        // 密集视图：K 线旁只保留三角/圆点，文字放到选中 K 线的详情浮窗里。
+        // 全图只留一个小三角，锚在可见范围内最新的普通信号上，紧贴该根 K 线走势
+        // （随缩放、滚动、价格高低点实时移动，不被文字避让推离对应 K 线）。
         boolean denseMarks = mSlot < dp(4f);
+        int denseTriIndex = -1;
+        if (denseMarks) {
+            for (int i = mStart + mVisible - 1; i >= mStart && i < mData.size(); i--) {
+                int n = i - mStart;
+                int bits = mMarks[i] & mEnabledMarks;
+                for (int k = 2; k < MarkEngine.MK_COUNT; k++) {
+                    if ((bits & (1 << k)) != 0
+                            && (thinOrdinary == null || !thinOrdinary[k][n])) {
+                        denseTriIndex = i;
+                        break;
+                    }
+                }
+                if (denseTriIndex >= 0) break;
+            }
+        }
+        // 密集时九转数字只保留最新一个「9」，1~8 仍隐藏，避免数字墙
+        int denseNineIndex = -1;
+        if (denseMarks) {
+            int nineBits = (1 << MarkEngine.MK_NINE_BUY) | (1 << MarkEngine.MK_NINE_SELL);
+            for (int i = mStart + mVisible - 1; i >= mStart && i < mData.size(); i--) {
+                if ((mMarks[i] & mEnabledMarks & nineBits) != 0) {
+                    denseNineIndex = i;
+                    break;
+                }
+            }
+        }
+        boolean denseTriDrawn = false;
         List<float[]> allPlaced = new ArrayList<>();    // 每项同时保存三角与文字框，作为整体避让
         for (int i = mStart; i < mStart + mVisible && i < mData.size(); i++) {
             int n = i - mStart;
@@ -1426,8 +1456,15 @@ public class KLineView extends View {
                 if (!curveMode && nineMark) {
                     drawNineBarDots(canvas, i, bull, range, color, scale);
                 }
-                drawMarkGlyph(canvas, markX, cx, textX, anchorY, y, textBaseline,
-                        bull, k, color, curveMode, scale, denseMarks ? "" : null);
+                boolean drawTri = !denseMarks || (!denseTriDrawn && i == denseTriIndex);
+                if (drawTri) denseTriDrawn = true;
+                // 密集时三角直接贴着对应 K 线的锚点，走线随行情起伏，不受避让移列影响
+                float triX = denseMarks ? cx : markX;
+                float triY = denseMarks ? clamp(desired, minY, maxY) : y;
+                String denseText = denseMarks
+                        ? ((nineMark && i == denseNineIndex) ? "9" : "") : null;
+                drawMarkGlyph(canvas, triX, cx, textX, anchorY, triY, textBaseline,
+                        bull, k, color, curveMode, scale, denseText, drawTri);
                 // 末两位保存实际三角尺寸，供后续标记避让时还原其碰撞盒。
                 float[] placedMark = new float[]{markX, y, bull ? 1f : 0f,
                         textX, textX + textWidth, textBaseline, groupTriH, groupTriHalf};
@@ -1464,7 +1501,7 @@ public class KLineView extends View {
                 textX = group[3];
                 drawMarkGlyph(canvas, markX, cx, textX, anchorY, y, textBaseline,
                         bull, kind, markColor(kind), curveMode, scale,
-                        denseMarks ? "" : String.valueOf(nineDigit[n]));
+                        denseMarks ? "" : String.valueOf(nineDigit[n]), false);
                 allPlaced.add(new float[]{markX, y, bull ? 1f : 0f,
                         textX, textX + textWidth, textBaseline, 0f, 0f});
                 pruneMarks(allPlaced, cx - gapX);
@@ -1788,7 +1825,7 @@ public class KLineView extends View {
     private void drawMarkGlyph(Canvas canvas, float markX, float anchorX, float textX,
                                float anchorY, float y, float textBaseline,
                                boolean bull, int kind, int color, boolean curveMode, float scale,
-                               String textOverride) {
+                               String textOverride, boolean drawTriangle) {
         mPaint.setPathEffect(null);
         mPaint.setStrokeWidth(dp(1.2f));
         mPaint.setColor(color);
@@ -1803,7 +1840,7 @@ public class KLineView extends View {
         boolean movedColumn = Math.abs(markX - anchorX) > dp(1f);
         if (movedColumn) {
             drawAnchorArrow(canvas, markX, y, anchorX, anchorY, color);
-        } else if (!nineMark) {
+        } else if (!nineMark && drawTriangle) {
             mPaint.setStyle(Paint.Style.FILL);
             Path tri = new Path();
             float h = sp(4.5f * scale);

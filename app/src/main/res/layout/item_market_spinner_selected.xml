@@ -2,16 +2,12 @@
 <!-- 行情页下拉：收起状态下的当前项（带右侧小倒三角；文字色随日间 / 夜间） -->
 <TextView xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    style="@style/SpinnerItemMarket"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:ellipsize="end"
-    android:gravity="center_vertical"
     android:includeFontPadding="false"
     android:paddingStart="8dp"
     android:paddingEnd="30dp"
     android:paddingTop="7dp"
     android:paddingBottom="7dp"
-    android:singleLine="true"
-    android:textColor="@color/market_text"
-    android:textSize="12sp"
     app:drawableEndCompat="@drawable/ic_dropdown_arrow" />
