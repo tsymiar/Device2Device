@@ -916,17 +916,6 @@ public final class HumanMesh {
         return new float[]{((argb >> 16) & 0xFF) / 255f, ((argb >> 8) & 0xFF) / 255f, (argb & 0xFF) / 255f};
     }
 
-    /** 同色系微调明暗，用于鼻/耳与皮肤的层次 */
-    private static int shade(int argb, float k) {
-        int r = (int) (((argb >> 16) & 0xFF) * k);
-        int g = (int) (((argb >> 8) & 0xFF) * k);
-        int b = (int) ((argb & 0xFF) * k);
-        return 0xFF000000 | (clampi(r) << 16) | (clampi(g) << 8) | clampi(b);
-    }
-
-    private static int clampi(int v) {
-        return v < 0 ? 0 : (v > 255 ? 255 : v);
-    }
 
     /** 椭圆周长（Ramanujan 近似），用于三围估算 */
     private static float perimeter(float a, float b) {

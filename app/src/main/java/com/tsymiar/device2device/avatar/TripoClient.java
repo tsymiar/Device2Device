@@ -30,7 +30,6 @@ public final class TripoClient {
     public static final String BASE = "https://openapi.tripo3d.com/v3";
     /** 生成模型版本：v3.1 画质最好；v2.5 更省额度 */
     public static final String MODEL_V31 = "v3.1-20260211";
-    public static final String MODEL_V25 = "v2.5-20250123";
 
     private static final int CONNECT_MS = 15000;
     private static final int READ_MS = 60000;

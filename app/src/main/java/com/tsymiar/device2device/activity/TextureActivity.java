@@ -39,7 +39,6 @@ import java.util.Locale;
 public class TextureActivity extends AppCompatActivity
         implements AdapterView.OnItemSelectedListener, TextureView.SurfaceTextureListener {
     private static final String TAG = "TextureActivity";
-    private static final int REQUEST_CODE_PICK_FILE = 200;
 
     /** 渲染模式 */
     private static final int MODE_AUTO = 0;

@@ -13,7 +13,6 @@ import android.graphics.Bitmap;
  */
 public class BodyProfile {
 
-    public static final String[] GENDERS = {"男", "女"};
     public static final String[] FACE_SHAPES = {"鹅蛋脸", "圆脸", "方脸", "长脸", "心形脸", "菱形脸"};
     public static final String[] HAIR_STYLES = {"光头", "寸头", "短发", "中长发", "长直发", "马尾", "丸子头", "卷发"};
     /** 刘海：在发型之外单独选，下缘随方位变化（齐 / 斜 / 中分） */
@@ -170,9 +169,6 @@ public class BodyProfile {
      * 不该协调的乱协调；而这一头一旦算错，反解出来的臀围会离谱（腰 0.70 配臀 1.60
      * 会被「协调」成臀 0.82 —— 用户拉大臀围，结果臀自己缩了一半）
      */
-    private static final float[] HIP_RESP_X = {0.70f, 0.85f, 1.00f, 1.20f, 1.40f, 1.60f};
-    private static final float[] HIP_RESP_F = {0.936f, 0.961f, 1.000f, 1.090f, 1.259f, 1.432f};
-
     /**
      * 腰臀协调：把两个倍率协调进真人的腰臀比区间。
      *
@@ -180,15 +176,15 @@ public class BodyProfile {
      * @param keep &gt;0 保住腰（拖腰围滑块时臀跟着动）、&lt;0 保住臀、0 两边各让一半
      */
     public static void waistHip(float[] wh, int gender, int keep) {
-        solveWaistHip(wh, gender, keep, false);
+        solveWaistHip(wh, gender, keep);
     }
 
-    /** 高分引擎那一版：臀围按实测的响应曲线算（见 {@link #HIP_RESP_F}） */
+    /** 高分引擎那一版：当前与 {@link #waistHip} 用同一套协调逻辑 */
     public static void waistHipAnny(float[] wh, int gender, int keep) {
-        solveWaistHip(wh, gender, keep, true);
+        solveWaistHip(wh, gender, keep);
     }
 
-    private static void solveWaistHip(float[] wh, int gender, int keep, boolean anny) {
+    private static void solveWaistHip(float[] wh, int gender, int keep) {
         int g = gender == 1 ? 1 : 0;
         float lo = RATIO_LO[g];
         float hi = RATIO_HI[g];
@@ -222,26 +218,6 @@ public class BodyProfile {
         wh[1] = h;
     }
 
-    private static float hipResp(float h) {
-        return lerp(HIP_RESP_X, HIP_RESP_F, h);
-    }
-
-    private static float hipRespInv(float f) {
-        return lerp(HIP_RESP_F, HIP_RESP_X, f);
-    }
-
-    private static float lerp(float[] x, float[] y, float v) {
-        int n = x.length;
-        if (v <= x[0]) return y[0];
-        if (v >= x[n - 1]) return y[n - 1];
-        for (int i = 1; i < n; i++) {
-            if (v <= x[i]) {
-                float t = (v - x[i - 1]) / (x[i] - x[i - 1]);
-                return y[i - 1] + (y[i] - y[i - 1]) * t;
-            }
-        }
-        return y[n - 1];
-    }
 
     /** 快照：建模放到后台线程，避免拖动手感被建模耗时影响 */
     public BodyProfile copy() {

@@ -82,11 +82,7 @@ public class AvatarActivity extends AppCompatActivity {
     public static final int ENGINE_NATIVE = 0;
     /** 高分实现：Anny（MakeHuman 人体测量形变基） */
     public static final int ENGINE_ANNY = 1;
-    private static final int REQ_PICK = 9101;
-    private static final int REQ_SHOT = 9102;
     private static final int REQ_CAMERA_PERM = 9103;
-    private static final int REQ_OBJ = 9104;
-    private static final int REQ_ANNY = 9105;
 
     private static final int C_BG = 0xFF0E1116;
     private static final int C_FIELD = 0xFF151A21;

@@ -16,7 +16,6 @@ import androidx.core.view.ViewCompat;
 import com.tsymiar.device2device.R;
 import com.tsymiar.device2device.service.ShareSendService;
 import com.tsymiar.device2device.utils.ShareDiscovery;
-import com.tsymiar.device2device.wrapper.NetworkWrapper;
 
 import java.util.ArrayList;
 import java.util.List;

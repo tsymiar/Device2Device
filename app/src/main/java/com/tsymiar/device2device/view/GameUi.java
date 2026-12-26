@@ -6,8 +6,7 @@ import android.graphics.Color;
 /**
  * 游戏统一 UI 主题与绘制工具
  *
- * 声纹推演盘的视觉体系：
- * 背景 / 面板 / 主强调（青绿）/ 次强调（淡蓝）/ 警示 / 恐惧 / 文本。
+ * 声纹推演盘的视觉体系：背景 / 面板 / 主强调（青绿）/ 金色 / 文本。
  * 颜色、sp 转换、颜色运算集中在单处，供游戏 View 与游戏弹窗引用。
  */
 public final class GameUi {
@@ -17,14 +16,8 @@ public final class GameUi {
     // ─────────── 统一主题色 ───────────
     public static final int BG           = 0xFF0A0A12; // 全局背景（窗口/画布）
     public static final int PANEL        = 0xFF0F1420; // 面板底
-    public static final int BORDER       = 0xFF3C4A66; // 面板描边
     public static final int PRIMARY      = 0xFF00DCA0; // 主强调（青绿）：推演按钮 / 关系高亮
-    public static final int ACCENT       = 0xFF4FC3F7; // 次强调（淡蓝）：标题 / 粒子 / 波形
-    public static final int WARN         = 0xFFFF964F; // 警示（橙）：贪婪 / 警告
-    public static final int FEAR         = 0xFF969CFF; // 恐惧（蓝紫）
-    public static final int DANGER       = 0xFFFF5C5C; // 危险（红）
     public static final int GOLD         = 0xFFFFC864; // 金色：锁存 / 奖励
-    public static final int TEXT         = 0xFFE8E8F0; // 主文本
     public static final int TEXT_DIM     = 0xFF9AA0B0; // 次级文本
     public static final int TEXT_FAINT   = 0xFF7A7A8A; // 弱提示文本
 

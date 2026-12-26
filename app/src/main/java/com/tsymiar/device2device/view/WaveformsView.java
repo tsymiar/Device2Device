@@ -393,13 +393,6 @@ public class WaveformsView extends View {
         invalidate();
     }
 
-    /** 把屏幕 [x0, x1] 这段区域放大到整屏显示 */
-    private void zoomToRegion(int x0, int x1) {
-        if (x1 - x0 < 12) return;
-        float pxf = pixelsPerFrame();
-        fitFrames(Math.round(mOffset + x0 / pxf), Math.round(mOffset + x1 / pxf));
-    }
-
     /** 每帧占多少像素：level-1 整条铺满一屏为基准，再乘用户缩放倍率 */
     private float pixelsPerFrame() {
         if (mLenByZoomLevel == null || mLenByZoomLevel.length < 2) return 1f;

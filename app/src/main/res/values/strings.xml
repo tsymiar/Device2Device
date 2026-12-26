@@ -188,7 +188,6 @@
     <string name="kcp_stop">KCP stop</string>
     <string name="kcp_msg_hint">填写消息（留空发随机串）</string>
     <string name="kcp_peer_hint">对端 IP（局域网）</string>
-    <string name="kcp_self_unknown">本机 IP 未知</string>
     <string name="kcp_self">本机 %1$s:%2$d</string>
     <string name="kcp_listen">KCP 监听 0.0.0.0:%1$d（本机 %2$s）</string>
     <string name="kcp_target_empty">先填对端 IP</string>
@@ -289,12 +288,10 @@
     <string name="lan_msg_image_failed">图片读取失败</string>
     <string name="lan_msg_image_too_large">图片压缩后仍超出上限，未发送</string>
     <string name="lan_msg_record">语音</string>
-    <string name="lan_msg_recording">⏹ 结束并发送</string>
     <string name="lan_msg_record_discard">丢弃</string>
     <string name="lan_msg_record_too_short">录音太短，未发送</string>
     <string name="lan_msg_record_too_large">录音超出上限，未发送</string>
     <string name="lan_msg_record_failed">录音失败，请检查麦克风权限</string>
-    <string name="lan_msg_voice_hint">点按播放语音</string>
     <string name="lan_notify_channel">局域网消息</string>
     <string name="lan_notify_image">[图片]</string>
 
@@ -317,7 +314,6 @@
     <string name="ssh_client_port">端口</string>
     <string name="ssh_client_user">账号</string>
     <string name="ssh_client_password">密码</string>
-    <string name="ssh_client_command">输入命令…</string>
     <string name="ssh_client_need_host_user">请填写主机IP与账号</string>
     <string name="ssh_not_connected">尚未连接</string>
 
@@ -326,8 +322,6 @@
     <string name="ssh_session_clipboard_filled">已自动填充连接信息</string>
     <string name="ssh_session_hint">点击会话直接连接，长按可编辑或删除。密钥与主机指纹仅保存在本机。</string>
     <string name="ssh_session_empty">点「新建会话」添加，或「临时连接」直接连一次。</string>
-    <string name="ssh_session_name">会话名称（可选）</string>
-    <string name="ssh_session_group">分组（可选）</string>
     <string name="ssh_session_auth_password">密码认证</string>
     <string name="ssh_session_auth_key">私钥认证</string>
     <string name="ssh_session_pick_key">选择私钥文件…</string>
@@ -335,7 +329,6 @@
     <string name="ssh_session_key_pass">私钥口令（可选）</string>
     <string name="ssh_session_need_key">请先选择私钥文件</string>
     <string name="ssh_session_edit">编辑</string>
-    <string name="ssh_host_key_changed">⚠ 主机密钥已变更，本次连接已拒绝。</string>
     <string name="ssh_notify_title">SSH 连接中 · 点击返回</string>
     <string name="ssh_notify_channel">SSH 后台连接</string>
 
@@ -372,7 +365,6 @@
     <string name="action_delete">删除</string>
     <string name="market_loading">加载中…</string>
     <string name="market_hint">可直接输入名称/拼音（紫金矿业、zjky）或代码 · 拖动查看历史 · 双指缩放 · 单击副图切换 成交量/MACD/RSI/KDJ</string>
-    <string name="market_auto_update_off">自动更新 关</string>
     <string name="market_settings">更多设置</string>
     <string name="market_settings_title">行情设置</string>
     <string name="market_settings_refresh_title">跟随时段</string>
@@ -503,7 +495,6 @@
     <string name="audio_speed_initial">速度 1.0×</string>
     <string name="audio_speed_format">速度 %1$.1f×</string>
     <string name="audio_load_cancel">取消加载</string>
-    <string name="audio_load_cancelled">已取消加载</string>
     <string name="audio_process_title">音频处理</string>
     <string name="audio_process_hint">处理即时生效并更新试听，原始文件保持不变。</string>
     <string name="audio_process_preview_hint">预览范围：当前显示区域</string>
@@ -526,16 +517,12 @@
     <string name="audio_process_strength_value">%1$d%%</string>
     <string name="audio_process_apply">应用处理</string>
     <string name="audio_process_close">收起面板</string>
-    <string name="audio_process_working">音频处理中 %1$d%%</string>
-    <string name="audio_preview_working">预览处理中 %1$d%%</string>
     <string name="audio_preview_working_name">预览处理</string>
-    <string name="audio_preview_done">预览已更新</string>
     <string name="audio_process_done">处理完成，已更新波形</string>
     <string name="audio_process_cancelled">处理已取消</string>
     <string name="audio_process_failed">处理失败：%1$s</string>
     <string name="audio_export_title">导出</string>
     <string name="audio_export_format_title">导出格式</string>
-    <string name="audio_export_working">导出中 %1$d%%</string>
     <string name="audio_export_done">导出完成</string>
     <string name="audio_export_failed">导出失败：%1$s</string>
     <string name="market_save_image">保存图片</string>

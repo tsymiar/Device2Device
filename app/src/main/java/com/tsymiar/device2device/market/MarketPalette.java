@@ -89,8 +89,8 @@ public final class MarketPalette {
         avg = color(c, R.color.market_avg);
         tooltipBg = color(c, R.color.market_tooltip_bg);
         tooltipStroke = color(c, R.color.market_tooltip_stroke);
-        tooltipText = color(c, R.color.market_tooltip_text);
-        tooltipTextDim = color(c, R.color.market_tooltip_text_dim);
+        tooltipText = color(c, R.color.market_text);
+        tooltipTextDim = color(c, R.color.market_text_dim);
         rebound = color(c, R.color.market_rebound);
     }
 

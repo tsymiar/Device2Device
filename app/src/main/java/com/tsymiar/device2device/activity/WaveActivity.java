@@ -50,7 +50,6 @@ import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.widget.Toolbar;
 import androidx.constraintlayout.widget.ConstraintLayout;
 import androidx.annotation.NonNull;
-import androidx.annotation.RequiresApi;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
@@ -102,8 +101,6 @@ public class WaveActivity extends AppCompatActivity {
     private static final String SAVE_FMT_PCM = "pcm";
     private static final int[] SAMPLE_RATES = {8000, 16000, 44100, 48000};
 
-    private static final int REQUEST_CODE_SPEECH_INPUT = 100;
-    private static final int REQUEST_CODE_PICK_AUDIO = 102;
     private static final int MSG_UPDATE_WAV = 100;
     private static final int MSG_UPDATE_STATUS = 101;
     private static final int MSG_TASK_PROGRESS = 102;
@@ -151,7 +148,6 @@ public class WaveActivity extends AppCompatActivity {
     private TextView mFileInfoHint;
     private MaterialButton mPlayToggleBtn;
     private MaterialButton mSpeedBtn;
-    private MaterialButton mCancelLoadBtn;
     private SeekBar mSeekProgress;
     private SeekBar mSeekGain;
     private TextView mTimeCurrent;
@@ -210,7 +206,6 @@ public class WaveActivity extends AppCompatActivity {
     private float mPlaySpeed = 1f;
 
     private WaveCanvas mWaveCanvas;
-    private File mFile;
     private Thread mLoadSoundFileThread;
     private SoundRecord mSoundRecord;
     private volatile boolean mLoadingKeepGoing;

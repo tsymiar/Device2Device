@@ -71,7 +71,6 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 
 public class FileMsgDialog extends DialogFragment {
     private static final String TAG = "FileMsgDialog";
-    private static final int REQUEST_PERMISSION = 1001;
 
     /** 日志最多保留的行数：超出丢最旧的，长传也不会把内存撑大 */
     private static final int MAX_LOG_LINES = 400;

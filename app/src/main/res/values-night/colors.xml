@@ -37,8 +37,6 @@
     <color name="market_avg">#FFFFD54F</color>
     <color name="market_tooltip_bg">#EE151A21</color>
     <color name="market_tooltip_stroke">#664A5568</color>
-    <color name="market_tooltip_text">#FFE8EAED</color>
-    <color name="market_tooltip_text_dim">#FF9AA4B2</color>
 
     <!-- 行情桌面小部件（深色）：底色与次要文字跟 market_* 那套同值，只有描边和主文字不一样 -->
     <color name="market_widget_stroke">#FF3C4A66</color>

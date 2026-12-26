@@ -55,8 +55,6 @@
     <color name="market_tooltip_bg">#F2F7F9FC</color>
     <color name="market_tooltip_stroke">#80A8B8CC</color>
     <!-- 浅底配深字，涨跌行另按红涨绿跌取色 -->
-    <color name="market_tooltip_text">#FF1F2937</color>
-    <color name="market_tooltip_text_dim">#FF5B6675</color>
     <color name="market_rebound">#FFC2185B</color>
 
     <color name="lan_card">#FFFFFF</color>

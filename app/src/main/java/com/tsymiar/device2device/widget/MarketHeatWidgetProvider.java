@@ -7,7 +7,6 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.Intent;
-import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Paint;
@@ -20,7 +19,6 @@ import android.text.SpannableString;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.TextUtils;
-import android.net.Uri;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.RelativeSizeSpan;
 import android.hardware.display.DisplayManager;
@@ -45,7 +43,6 @@ import com.tsymiar.device2device.market.Snapshot;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.Date;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -92,7 +89,6 @@ public class MarketHeatWidgetProvider extends AppWidgetProvider {
      * 格子的最小面积（dp²）：再小就摆不下字了（四个字的名字折成两行也要二十来 dp 宽）。
      * 一屏画几格就按「画布面积 ÷ 它」算。
      */
-    private static final float TILE_MIN_DP2 = 800f;
 
     /** 画布比量出来的可见高度再高这么一点：宁可最后一行被切一丁点，也不在底部留一道白 */
     private static final float CANVAS_COVER = 1.03f;
@@ -1414,7 +1410,7 @@ public class MarketHeatWidgetProvider extends AppWidgetProvider {
     }
 
     /**
-     * 点某一格：把该标的的 extras 交给列表上那个模板 PendingIntent（见 {@link #heatIntent}）。
+     * 点某一格：把该标的的 extras 交给列表上那个模板 PendingIntent。
      *
      * 格子是列表条目里的子 View，平台只认条目根那一层：extras 由 FillInIntent 在发送时
      * 合进模板（模板必须是 MUTABLE，见 {@link #fillInFlags}）。同一行里点哪一格都是
@@ -1590,14 +1586,6 @@ public class MarketHeatWidgetProvider extends AppWidgetProvider {
      * 必须 MUTABLE：FillInIntent 的 extras 是在发送那一刻合进模板的，IMMUTABLE 的
      * PendingIntent 不允许被填 —— 那样点格子只会打开行情页的默认视图，带不上这只票。
      */
-    private static PendingIntent heatIntent(Context context, int widgetId) {
-        Intent intent = new Intent(context, MarketActivity.class);
-        intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        intent.putExtra(MarketWidgetProvider.EXTRA_INTERVAL, "1d");   // 榜单是日线快照
-        return PendingIntent.getActivity(context, TILE_CODE_STRIDE + widgetId, intent,
-                fillInFlags());
-    }
-
     /**
      * 状态行：全市场的涨跌家数，数字按涨跌着色。
      *

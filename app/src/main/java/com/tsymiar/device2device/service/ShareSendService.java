@@ -36,7 +36,6 @@ public class ShareSendService extends Service {
     private static final String EXTRA_IP = "ip";
     private static final String EXTRA_PORT = "port";
     private static final String EXTRA_FILES = "files";
-    private static final String EXTRA_TOTAL = "total";
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private volatile boolean cancelRequested;

@@ -102,9 +102,7 @@ class Atom {  // note: latest versions of spec simply call it 'box' instead of '
         setSize();
     }
 
-    // return the child atom of the corresponding type.
-    // type can contain grand children: e.g. type = "trak.mdia.minf"
-    // return null if the atom does not contain such a child.
+    // 按类型取子 atom；type 可含多级（"trak.mdia.minf"），逐级下钻，没有则返回 null
     Atom getChild(String type) {
         if (mChildren == null) {
             return null;
@@ -122,7 +120,7 @@ class Atom {  // note: latest versions of spec simply call it 'box' instead of '
         return null;
     }
 
-    // return a byte array containing the full content of the atom (including header)
+    // 该 atom 的完整字节（含头）
     byte[] getBytes() {
         byte[] atom_bytes = new byte[mSize];
         int offset = 0;

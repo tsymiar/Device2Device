@@ -52,3 +52,4 @@ venv/
 .github/**/*.md
 .co*
 .work*
+local.*

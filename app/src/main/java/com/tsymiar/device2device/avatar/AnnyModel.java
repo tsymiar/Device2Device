@@ -85,7 +85,6 @@ public final class AnnyModel {
      * 臀围标定系数：默认体型（hipR=1）落在人体测量表上（男 172/65 ≈ 94cm、女 165/55 ≈ 93cm）。
      * 女 0.855 是沙漏版——再小臀部就扁平成一条带子，没有臀峰。
      */
-    private static final float[] HIP_CALIB = {0.970f, 0.855f};
     /**
      * 臀围分给「左右两侧」的份额（剩下的给后半深）。
      *
