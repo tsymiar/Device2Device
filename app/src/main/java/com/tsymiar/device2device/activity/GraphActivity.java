@@ -26,10 +26,12 @@ import android.widget.FrameLayout;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 
+import com.tsymiar.device2device.BuildConfig;
 import com.tsymiar.device2device.R;
 import com.tsymiar.device2device.acceleration.SensorFragment;
 import com.tsymiar.device2device.view.AltitudeView;
@@ -492,6 +494,7 @@ public class GraphActivity extends AppCompatActivity implements SensorEventListe
 
     public boolean onCreateOptionsMenu(Menu menu) {
         getMenuInflater().inflate(R.menu.options, menu);
+        menu.findItem(R.id.action_version).setVisible(true);
         return true;
     }
 
@@ -503,7 +506,14 @@ public class GraphActivity extends AppCompatActivity implements SensorEventListe
     public boolean itemSelected(MenuItem item, Activity activity) {
         Intent intent;
         int itemId = item.getItemId();
-        if (itemId == R.id.sensor) {
+        if (itemId == R.id.action_version) {
+            new AlertDialog.Builder(activity)
+                    .setTitle(R.string.market_version)
+                    .setMessage(activity.getString(R.string.market_version_detail,
+                            BuildConfig.VERSION_NAME, BuildConfig.GIT_HASH))
+                    .setPositiveButton(android.R.string.ok, null)
+                    .show();
+        } else if (itemId == R.id.sensor) {
             intent = new Intent(activity, SensorActivity.class);
             activity.startActivity(intent);
         } else if (itemId == R.id.feedback) {

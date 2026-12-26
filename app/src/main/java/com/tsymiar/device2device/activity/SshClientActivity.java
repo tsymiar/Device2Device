@@ -17,6 +17,8 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
 import android.text.Layout;
 import android.text.Spannable;
 import android.text.SpannableStringBuilder;
@@ -39,6 +41,7 @@ import android.view.Menu;
 import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 import android.view.Window;
@@ -129,6 +132,8 @@ public class SshClientActivity extends AppCompatActivity {
     private Button mKeySlash;
     private Button mKeyTilde;
     private Button mKeyMinus;
+    private Button mKeyPipe;
+    private Button mKeyQuote;
     private final Handler mRepeatHandler = new Handler(Looper.getMainLooper());
     private int mLastVisibleHeight;
     private int mLastContentWidth;
@@ -148,12 +153,19 @@ public class SshClientActivity extends AppCompatActivity {
     private boolean mRestorePosConverted;
     private float mRestoreDownRawX, mRestoreDownRawY;
     private int mRestoreStartLeft, mRestoreStartTop;
-    /** 恢复大发送键需要明显长按，避免点击 ↵ 发送时误恢复 */
-    private static final long RESTORE_LONG_PRESS_MS = 1000L;
+    private static final long RESTORE_LONG_PRESS_MS = ViewConfiguration.getLongPressTimeout();
     private final Runnable mRestoreLongPress = () -> {
         mRestoreLongPressed = true;
         restoreSendButton();
+        vibrate();
     };
+
+    private void vibrate() {
+        Vibrator v = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+        if (v != null) {
+            v.vibrate(VibrationEffect.createOneShot(40, VibrationEffect.DEFAULT_AMPLITUDE));
+        }
+    }
     /** 终端区长按菜单：长按期间标记，抬手时不再触发点击聚焦 */
     private boolean mTerminalLongPressed;
     /** 长按菜单锚点 */
@@ -257,6 +269,8 @@ public class SshClientActivity extends AppCompatActivity {
         mKeySlash = findViewById(R.id.key_slash);
         mKeyTilde = findViewById(R.id.key_tilde);
         mKeyMinus = findViewById(R.id.key_minus);
+        mKeyPipe = findViewById(R.id.key_pipe);
+        mKeyQuote = findViewById(R.id.key_quote);
         mKeyFontMinus = findViewById(R.id.key_font_minus);
         mKeyFontPlus = findViewById(R.id.key_font_plus);
         mKeyTheme = findViewById(R.id.key_theme);
@@ -442,12 +456,13 @@ public class SshClientActivity extends AppCompatActivity {
             placeRestoreAtSend();
             mFabSend.setVisibility(View.GONE);
             mFabRestore.setVisibility(View.VISIBLE);
+            vibrate();
             return true;
         });
         mFabRestore.setOnClickListener(v -> {
             if (!mRestoreLongPressed) sendCommand();
         });
-        // 拖动 ↵ 按钮：按下不动/短按触发发送，按住 1 秒才恢复，移动超过阈值则只改位置
+        // 拖动 ↵ 按钮：按下不动/短按触发发送，长按恢复大发送键，移动超过阈值则只改位置
         mFabRestore.setOnTouchListener((v, event) -> {
             switch (event.getAction()) {
                 case MotionEvent.ACTION_DOWN:
@@ -521,6 +536,8 @@ public class SshClientActivity extends AppCompatActivity {
         mKeySlash.setOnClickListener(v -> sendLiteral("/"));
         mKeyTilde.setOnClickListener(v -> sendLiteral("~"));
         mKeyMinus.setOnClickListener(v -> sendLiteral("-"));
+        mKeyPipe.setOnClickListener(v -> sendLiteral("|"));
+        mKeyQuote.setOnClickListener(v -> sendLiteral("'"));
         mKeyFontMinus.setOnClickListener(v -> changeFontSize(-1));
         mKeyFontPlus.setOnClickListener(v -> changeFontSize(1));
         mKeyTheme.setOnClickListener(v -> {
@@ -986,7 +1003,7 @@ public class SshClientActivity extends AppCompatActivity {
     private void setConnectedUi(boolean connected) {
         Button[] keys = {mKeyEnter, mKeyCtrlC, mKeyTab, mKeyEsc, mKeyLeft, mKeyRight,
                 mKeyHome, mKeyEnd, mKeyUp, mKeyDown, mKeyDot, mKeySlash, mKeyTilde,
-                mKeyMinus, mKeyKeyboard};
+                mKeyMinus, mKeyPipe, mKeyQuote, mKeyKeyboard};
         for (Button b : keys) {
             b.setEnabled(connected);
         }
@@ -1504,7 +1521,8 @@ public class SshClientActivity extends AppCompatActivity {
             R.id.key_esc, R.id.key_tab, R.id.key_ctrlc,
             R.id.key_left, R.id.key_right, R.id.key_up, R.id.key_down,
             R.id.key_home, R.id.key_end,
-            R.id.key_dot, R.id.key_slash, R.id.key_tilde, R.id.key_minus
+            R.id.key_dot, R.id.key_slash, R.id.key_tilde, R.id.key_minus,
+            R.id.key_pipe, R.id.key_quote
     };
     /** 最轻层级：显示/设置键 */
     private static final int[] QUIET_KEYS = {
@@ -1934,9 +1952,9 @@ public class SshClientActivity extends AppCompatActivity {
             reply = r;
         }
 
-        /** 回复终端查询；未连接时丢弃 */
+        /** 仅全屏程序回复终端查询，避免 shell 回显应答字符 */
         private void sendReply(String data) {
-            if (reply != null) {
+            if (fullScreenMode && reply != null) {
                 reply.send(data);
             }
         }

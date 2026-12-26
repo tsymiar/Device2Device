@@ -23,6 +23,7 @@ import android.text.TextUtils;
 import android.util.DisplayMetrics;
 import android.util.Log;
 import android.view.LayoutInflater;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -50,6 +51,7 @@ import androidx.viewpager.widget.ViewPager;
 
 import com.google.android.material.tabs.TabLayout;
 import com.tsymiar.device2device.R;
+import com.tsymiar.device2device.view.FileMsgPageScrollView;
 import com.tsymiar.device2device.service.FileMsgServerService;
 import com.tsymiar.device2device.utils.FileMsgStore;
 import com.tsymiar.device2device.view.WrapContentViewPager;
@@ -62,11 +64,13 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.Deque;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Queue;
+import java.util.Set;
 import java.util.concurrent.ConcurrentLinkedQueue;
 
 public class FileMsgDialog extends DialogFragment {
@@ -117,6 +121,19 @@ public class FileMsgDialog extends DialogFragment {
     private Button btnSelect, btnStartServer, btnConnect, btnSendFile, btnDisconnect;
     private Button btnCancel, btnDeletePartial, btnPull;
     private View clientPanel;
+    private View selectedFilesPanel;
+    private View selectedFilesScroll;
+    private LinearLayout selectedFilesList;
+    private CheckBox btnSelectAll;
+    private View btnClearFiles;
+    private FileMsgPageScrollView outerScroll;
+    private boolean syncingSelectAll;
+    private final View.OnTouchListener listTouchGuard = (v, event) -> {
+        if (outerScroll != null && event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            outerScroll.requestDisallowInterceptTouchEvent(true);
+        }
+        return false;
+    };
     private View pullPanel;                        // 发送端：拉取区（连接成功后才显示）
     private View btnClose;
 
@@ -127,6 +144,8 @@ public class FileMsgDialog extends DialogFragment {
 
     /** 待发送文件（主线程维护）；点 Send 后整体转入串行发送队列 */
     private final List<String> selectedFiles = new ArrayList<>();
+    private final Set<String> checkedFiles = new HashSet<>();
+    private final List<String> queuedFiles = new ArrayList<>();
     private final Queue<String> sendQueue = new ConcurrentLinkedQueue<>();
     /** 传输进行中：期间禁止断开，避免阻塞中的 native 调用被销毁（与 Mac/Transfer 一致） */
     private volatile boolean isBusy = false;
@@ -161,13 +180,13 @@ public class FileMsgDialog extends DialogFragment {
                     if (picked.isEmpty() || getActivity() == null) return;
                     getActivity().runOnUiThread(() -> {
                         if (getActivity() == null) return;
-                        selectedFiles.addAll(picked);
-                        selectedFilePath = picked.get(0);
-                        if (tvFilePath != null) {
-                            tvFilePath.setText(picked.size() == 1
-                                    ? selectedFilePath
-                                    : getString(R.string.file_msg_files, picked.size()));
+                        queuedFiles.clear();
+                        for (String path : picked) {
+                            if (!selectedFiles.contains(path)) selectedFiles.add(path);
                         }
+                        checkedFiles.addAll(picked);
+                        selectedFilePath = selectedFiles.isEmpty() ? null : selectedFiles.get(0);
+                        updateFilePath();
                         for (String path : picked) {
                             if (listener != null) listener.onFileSelected(path);
                         }
@@ -356,6 +375,16 @@ public class FileMsgDialog extends DialogFragment {
         manualEndpointPanel = send.findViewById(R.id.ll_manual_endpoint);
         etRemote = send.findViewById(R.id.et_file_trans_remote);
         tvFilePath = send.findViewById(R.id.tv_file_trans_path);
+        selectedFilesPanel = send.findViewById(R.id.ll_file_trans_list);
+        selectedFilesScroll = send.findViewById(R.id.sv_file_trans_list);
+        selectedFilesList = send.findViewById(R.id.ll_file_trans_rows);
+        btnSelectAll = send.findViewById(R.id.btn_file_trans_select_all);
+        View p = selectedFilesPanel;
+        while (p != null && !(p instanceof FileMsgPageScrollView)) {
+            p = p.getParent() instanceof View ? (View) p.getParent() : null;
+        }
+        outerScroll = p instanceof FileMsgPageScrollView ? (FileMsgPageScrollView) p : null;
+        btnClearFiles = send.findViewById(R.id.btn_file_trans_clear_files);
         btnSelect = send.findViewById(R.id.btn_file_trans_select);
         btnConnect = send.findViewById(R.id.btn_file_trans_connect);
         btnSendFile = send.findViewById(R.id.btn_file_trans_send);
@@ -396,6 +425,16 @@ public class FileMsgDialog extends DialogFragment {
     private void initListeners(Dialog dialog) {
         if (btnClose != null) btnClose.setOnClickListener(v -> dismiss());
         btnSelect.setOnClickListener(v -> checkPermissionAndOpenPicker());
+        if (tvFilePath != null) tvFilePath.setOnClickListener(v -> toggleSelectedFiles());
+        if (btnSelectAll != null) btnSelectAll.setOnCheckedChangeListener((v, checked) -> {
+            if (syncingSelectAll) return;
+            setAllChecked(checked);
+        });
+        if (btnClearFiles != null) btnClearFiles.setOnClickListener(v -> clearSelectedFiles());
+        if (selectedFilesPanel != null) selectedFilesPanel.setOnTouchListener(listTouchGuard);
+        if (selectedFilesScroll != null) selectedFilesScroll.setOnTouchListener(listTouchGuard);
+        if (btnSelectAll != null) btnSelectAll.setOnTouchListener(listTouchGuard);
+        if (btnClearFiles != null) btnClearFiles.setOnTouchListener(listTouchGuard);
         if (cbBackoff != null) {
             cbBackoff.setOnCheckedChangeListener((v, checked) ->
                     NetworkWrapper.setFileBackoffEnabled(checked));
@@ -476,11 +515,12 @@ public class FileMsgDialog extends DialogFragment {
                 Toast.makeText(getContext(), R.string.file_not_connected, Toast.LENGTH_SHORT).show();
                 return;
             }
-            if (selectedFiles.isEmpty()) {
+            List<String> toSend = checkedSendFiles();
+            if (toSend.isEmpty()) {
                 Toast.makeText(getContext(), R.string.file_select_file, Toast.LENGTH_SHORT).show();
                 return;
             }
-            for (String path : selectedFiles) {
+            for (String path : toSend) {
                 if (!new File(path).exists()) {
                     Toast.makeText(getContext(), getString(R.string.file_not_found, path), Toast.LENGTH_SHORT).show();
                     return;
@@ -571,13 +611,150 @@ public class FileMsgDialog extends DialogFragment {
         });
     }
 
+    private List<String> checkedSendFiles() {
+        List<String> result = new ArrayList<>();
+        for (String path : selectedFiles) {
+            if (checkedFiles.contains(path)) result.add(path);
+        }
+        return result;
+    }
+
+    private void updateFilePath() {
+        if (tvFilePath == null) return;
+        if (selectedFiles.isEmpty()) {
+            tvFilePath.setText(queuedFiles.isEmpty()
+                    ? getString(R.string.file_msg_no_file)
+                    : getString(R.string.file_msg_files, queuedFiles.size()));
+        } else if (checkedFiles.size() == 1) {
+            tvFilePath.setText(checkedFiles.iterator().next());
+        } else {
+            tvFilePath.setText(getString(R.string.file_msg_files, checkedFiles.size()));
+        }
+        updateUI();
+        if (selectedFilesPanel != null && selectedFilesPanel.getVisibility() == View.VISIBLE) {
+            renderSelectedFiles();
+        }
+    }
+
+    private void syncSelectAllLabel() {
+        if (btnSelectAll == null) return;
+        boolean all = !selectedFiles.isEmpty() && checkedFiles.size() == selectedFiles.size();
+        syncingSelectAll = true;
+        btnSelectAll.setChecked(all);
+        syncingSelectAll = false;
+        btnSelectAll.setEnabled(!isBusy && !selectedFiles.isEmpty());
+    }
+
+    private void setAllChecked(boolean checked) {
+        if (isBusy || selectedFiles.isEmpty()) return;
+        if (checked) {
+            checkedFiles.addAll(selectedFiles);
+        } else {
+            checkedFiles.clear();
+        }
+        updateFilePath();
+    }
+
+    private void toggleSelectedFiles() {
+        if (selectedFilesPanel == null || selectedFilesList == null) return;
+        if (selectedFilesPanel.getVisibility() == View.VISIBLE) {
+            selectedFilesPanel.setVisibility(View.GONE);
+            if (outerScroll != null) outerScroll.setBlockScroll(false);
+            return;
+        }
+        renderSelectedFiles();
+    }
+
+    private void clearSelectedFiles() {
+        selectedFiles.clear();
+        checkedFiles.clear();
+        queuedFiles.clear();
+        sendQueue.clear();
+        selectedFilePath = null;
+        updateFilePath();
+        if (selectedFilesPanel != null) selectedFilesPanel.setVisibility(View.GONE);
+        if (outerScroll != null) outerScroll.setBlockScroll(false);
+    }
+
+    private void renderSelectedFiles() {
+        Context ctx = getContext();
+        if (ctx == null || selectedFilesPanel == null || selectedFilesList == null) return;
+        boolean editable = !selectedFiles.isEmpty();
+        List<String> files = editable ? selectedFiles : queuedFiles;
+        if (files.isEmpty()) {
+            selectedFilesPanel.setVisibility(View.GONE);
+            if (outerScroll != null) outerScroll.setBlockScroll(false);
+            return;
+        }
+        syncSelectAllLabel();
+        if (btnClearFiles != null) btnClearFiles.setEnabled(!isBusy);
+        selectedFilesList.removeAllViews();
+        int text = ContextCompat.getColor(ctx, R.color.ui_text);
+        for (String path : files) {
+            LinearLayout row = new LinearLayout(ctx);
+            row.setOnTouchListener(listTouchGuard);
+            row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setPadding(0, (int) dp(6), 0, (int) dp(6));
+            if (editable) {
+                CheckBox box = new CheckBox(ctx);
+                box.setChecked(checkedFiles.contains(path));
+                box.setClickable(false);
+                box.setFocusable(false);
+                box.setMinimumWidth(0);
+                box.setMinimumHeight(0);
+                box.setPadding(0, 0, (int) dp(6), 0);
+                row.addView(box, new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT));
+            }
+            TextView name = new TextView(ctx);
+            name.setText(new File(path).getName());
+            name.setTextSize(12);
+            name.setTextColor(text);
+            name.setSingleLine(true);
+            name.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+            row.addView(name, new LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+            if (editable) {
+                row.setOnClickListener(v -> {
+                    if (!checkedFiles.add(path)) checkedFiles.remove(path);
+                    updateFilePath();
+                });
+            }
+            selectedFilesList.addView(row);
+        }
+        int rowHeight = (int) dp(32);
+        if (selectedFilesList.getChildCount() > 0) {
+            View first = selectedFilesList.getChildAt(0);
+            first.measure(View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+            if (first.getMeasuredHeight() > 0) rowHeight = first.getMeasuredHeight();
+        }
+        int height = Math.min(files.size(), 4) * rowHeight + (int) dp(4);
+        if (selectedFilesScroll != null) {
+            selectedFilesScroll.setNestedScrollingEnabled(false);
+            ViewGroup.LayoutParams lp = selectedFilesScroll.getLayoutParams();
+            if (lp != null) {
+                lp.height = height;
+                selectedFilesScroll.setLayoutParams(lp);
+            }
+        }
+        selectedFilesPanel.setVisibility(View.VISIBLE);
+        if (outerScroll != null) outerScroll.setBlockScroll(true);
+    }
+
     /** 一次点选可多选：串行发送，避免同一连接上多个文件的分片交错 */
     private void startSendQueue() {
         if (isBusy) return;
-        for (String path : selectedFiles) sendQueue.offer(path);
-        int count = selectedFiles.size();
+        List<String> toSend = checkedSendFiles();
+        if (toSend.isEmpty()) return;
+        queuedFiles.clear();
+        queuedFiles.addAll(toSend);
+        for (String path : toSend) sendQueue.offer(path);
         selectedFiles.clear();
-        if (tvFilePath != null) tvFilePath.setText(getString(R.string.file_msg_files, count));
+        checkedFiles.clear();
+        updateFilePath();
         isBusy = true;
         updateUI();
         new Thread(this::drainSendQueue, "file-msg-send").start();
@@ -1013,7 +1190,9 @@ public class FileMsgDialog extends DialogFragment {
             pullPanel.setVisibility(isConnected ? View.VISIBLE : View.GONE);
         }
         btnSelect.setEnabled(!isBusy);
-        btnSendFile.setEnabled(!selectedFiles.isEmpty() && isConnected && !isBusy);
+        if (btnClearFiles != null) btnClearFiles.setEnabled(!isBusy);
+        syncSelectAllLabel();
+        btnSendFile.setEnabled(!checkedFiles.isEmpty() && isConnected && !isBusy);
         // 传输中禁止断开：native 的发送还在阻塞，销毁引擎会踩到已释放对象
         btnDisconnect.setEnabled(isConnected && !isBusy);
         btnCancel.setEnabled(isBusy);

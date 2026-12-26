@@ -4,6 +4,10 @@
         android:title="@string/item"
         android:visible="false" />
     <item
+        android:id="@+id/action_version"
+        android:title="@string/market_version"
+        android:visible="false" />
+    <item
         android:id="@+id/sensor"
         android:title="@string/sensor" />
     <item

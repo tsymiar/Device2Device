@@ -276,6 +276,8 @@
                 <Button android:id="@+id/key_slash" style="@style/CtrlKeyMini" android:text="/" />
                 <Button android:id="@+id/key_tilde" style="@style/CtrlKeyMini" android:text="~" />
                 <Button android:id="@+id/key_minus" style="@style/CtrlKeyMini" android:text="-" />
+                <Button android:id="@+id/key_pipe" style="@style/CtrlKeyMini" android:text="|" />
+                <Button android:id="@+id/key_quote" style="@style/CtrlKeyMini" android:text="'" />
                 <!-- 显示与清理 -->
                 <Button android:id="@+id/key_keyboard" style="@style/CtrlKeyMini" android:text="键盘" />
                 <Button android:id="@+id/key_font_minus" style="@style/CtrlKeyMini" android:text="A-" />

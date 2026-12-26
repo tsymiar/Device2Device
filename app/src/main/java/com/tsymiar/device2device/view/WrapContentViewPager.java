@@ -14,8 +14,8 @@ import androidx.viewpager.widget.ViewPager;
  * 超过屏高 40% 上限时夹紧，页面内部由 NestedScrollView 负责滚动。
  */
 public class WrapContentViewPager extends ViewPager {
-    /** 页面最多占屏高 40%：剩下还要留给标题、页签、状态卡片和日志区 */
-    private static final float MAX_HEIGHT_RATIO = 0.40f;
+    /** 页面最多占屏高 46%：剩下还要留给标题、页签、状态卡片和日志区 */
+    private static final float MAX_HEIGHT_RATIO = 0.46f;
 
     /** 由外部传入两页 View：首帧 ViewPager 可能还没 instantiateItem，直接测这些更可靠 */
     private View[] measuredPages;
