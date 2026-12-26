@@ -3,7 +3,6 @@ package com.tsymiar.device2device.activity;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.AlertDialog;
-import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.bluetooth.BluetoothAdapter;
@@ -37,7 +36,6 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.LayoutInflater;
 import android.view.ViewStub;
-import android.view.ViewGroup;
 import android.text.TextUtils;
 import android.widget.Button;
 import android.widget.EditText;
@@ -89,7 +87,6 @@ import java.util.Set;
 public class SelectActivity extends AppCompatActivity implements EventHandle,
         com.tsymiar.device2device.utils.ActivityResultRequester {
     private static final String TAG = SelectActivity.class.getCanonicalName();
-    public static final int RequestStorage = 10001;
     public static final int RequestFloat = 10002;
     public static final int RequestAudio = 10003;
     public static final int RequestHttpFolder = 10004;

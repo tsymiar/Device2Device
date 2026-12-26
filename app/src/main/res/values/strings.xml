@@ -572,6 +572,11 @@
     <string name="file_browser_all_files_title">需要「所有文件访问权限」</string>
     <string name="file_browser_all_files_message">Android 11 及以上访问 Android/data 与 Android/obb，需要在系统设置中为本应用开启「所有文件访问权限」，是否前往设置？</string>
     <string name="file_browser_go_settings">前往设置</string>
+    <string name="file_browser_download_failed">下载失败：%1$s</string>
+    <string name="file_browser_download_progress">%1$d%%　%2$s / %3$s</string>
+    <string name="file_browser_download_progress_speed">%1$d%%　%2$s / %3$s　·　%4$s</string>
+    <string name="file_browser_download_progress_title">下载中…</string>
+    <string name="file_browser_download_unknown_size">已下载 %1$s　·　%2$s</string>
     <string-array name="audio_process_filters">
         <item>不滤波</item>
         <item>低通</item>

@@ -15,6 +15,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.SystemClock;
 import android.provider.DocumentsContract;
 import android.provider.Settings;
 import android.text.InputType;
@@ -26,6 +27,7 @@ import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -48,6 +50,7 @@ import com.tsymiar.device2device.utils.StorageStore;
 import java.io.File;
 import org.json.JSONArray;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -102,6 +105,25 @@ public class FileBrowserActivity extends AppCompatActivity {
             this.name = name;
         }
     }
+
+    /** 下载进度对话框与其状态 */
+    private AlertDialog mDownloadDialog;
+    private ProgressBar mDownloadProgress;
+    private TextView mDownloadStatus;
+    private TextView mDownloadTitle;
+    /** 取消标志：后台下载线程每读一块就检查一次 */
+    private volatile boolean mDownloadCancelled;
+    /** 下载用独立线程池，不占用浏览用的单线程 */
+    private final ExecutorService mDownloadExecutor = Executors.newSingleThreadExecutor(runnable -> {
+        Thread t = new Thread(runnable, "fb-download");
+        t.setDaemon(true);
+        return t;
+    });
+    private volatile boolean mDownloadRunning;
+    private volatile long mDownloadSpeed;
+    private long mDownloadStartMs;
+    private long mDownloadLastBytes;
+    private long mDownloadLastMs;
 
     private static final class FileItem {
         final String path;
@@ -218,6 +240,10 @@ public class FileBrowserActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         mDestroyed = true;
+        // 下载任务跟着页面一起停：标记取消，关闭连接让阻塞的读尽快返回
+        mDownloadCancelled = true;
+        dismissDownloadDialog();
+        mDownloadExecutor.shutdownNow();
         closeAllFs();
         mExecutor.shutdownNow();
         super.onDestroy();
@@ -902,10 +928,17 @@ public class FileBrowserActivity extends AppCompatActivity {
 
     /** 远程文件先下载到 app 私有目录，再经 FileProvider 交给系统应用打开；复用浏览时的缓存连接 */
     private void openRemoteFile(final StorageStore.Entry storage, final FileItem file) {
-        toastSafe(R.string.file_browser_downloading, Toast.LENGTH_SHORT);
-        mExecutor.execute(() -> {
+        if (mDownloadRunning) {
+            toastSafe(R.string.file_browser_downloading, Toast.LENGTH_SHORT);
+            return;
+        }
+        mDownloadRunning = true;
+        mDownloadCancelled = false;
+        showDownloadDialog(file);
+        mDownloadExecutor.execute(() -> {
             File target = null;
             String error = null;
+            boolean canceled = false;
             try {
                 File dir = new File(getExternalFilesDir(null), "browser_tmp");
                 if (!dir.exists() && !dir.mkdirs()) {
@@ -916,20 +949,38 @@ public class FileBrowserActivity extends AppCompatActivity {
                 try {
                     download(storage, file, target);
                 } catch (Throwable first) {
+                    if (mDownloadCancelled) {
+                        throw first;
+                    }
                     // 缓存连接失效：关掉重连一次
                     closeFs(storage.id);
                     download(storage, file, target);
                 }
             } catch (Throwable t) {
-                error = errorText(t);
-                android.util.Log.w("FileBrowserActivity", "Failed to open " + file.name, t);
+                if (mDownloadCancelled) {
+                    canceled = true;
+                } else {
+                    error = errorText(t);
+                    android.util.Log.w("FileBrowserActivity", "Failed to open " + file.name, t);
+                }
             }
             final File finalTarget = target;
             final String finalError = error;
+            final boolean finalCanceled = canceled;
             runOnUiThread(() -> {
+                mDownloadRunning = false;
                 if (isUiDead()) return;
+                dismissDownloadDialog();
+                if (finalCanceled) {
+                    // 取消：删掉半成品，避免下次打开时拿到残缺文件
+                    if (finalTarget != null) {
+                        //noinspection ResultOfMethodCallIgnored
+                        finalTarget.delete();
+                    }
+                    return;
+                }
                 if (finalError != null || finalTarget == null) {
-                    toastSafe(getString(R.string.file_browser_network_failed,
+                    toastSafe(getString(R.string.file_browser_download_failed,
                             finalError != null ? finalError : "Unknown error"),
                             Toast.LENGTH_LONG);
                     return;
@@ -953,14 +1004,113 @@ public class FileBrowserActivity extends AppCompatActivity {
         });
     }
 
-    /** 用缓存连接下载远程文件到目标位置 */
+    /** 用缓存连接下载远程文件到目标位置，同时回报进度 */
     private void download(StorageStore.Entry storage, FileItem file, File target) throws Throwable {
         try (InputStream in = obtainFs(storage).open(file.path);
              FileOutputStream out = new FileOutputStream(target)) {
             byte[] buf = new byte[8192];
             int n;
-            while ((n = in.read(buf)) >= 0) out.write(buf, 0, n);
+            long done = 0;
+            long lastReport = 0;
+            mDownloadStartMs = SystemClock.uptimeMillis();
+            mDownloadLastBytes = 0;
+            mDownloadLastMs = mDownloadStartMs;
+            while ((n = in.read(buf)) >= 0) {
+                if (mDownloadCancelled) {
+                    throw new IOException("canceled");
+                }
+                out.write(buf, 0, n);
+                done += n;
+                long now = SystemClock.uptimeMillis();
+                // 最多每 120ms 回报一次，避免频繁刷新对话框
+                if (now - lastReport >= 120) {
+                    lastReport = now;
+                    reportDownloadProgress(done, file.size);
+                }
+            }
+            reportDownloadProgress(done, file.size);
         }
+    }
+
+    /** 汇报下载进度（后台线程调用） */
+    private void reportDownloadProgress(final long done, final long total) {
+        final long now = SystemClock.uptimeMillis();
+        final long bytes = done - mDownloadLastBytes;
+        final long elapsed = now - mDownloadLastMs;
+        if (elapsed > 0) {
+            mDownloadSpeed = bytes * 1000L / elapsed;
+            mDownloadLastBytes = done;
+            mDownloadLastMs = now;
+        }
+        final long speed = mDownloadSpeed;
+        runOnUiThread(() -> {
+            if (mDownloadDialog == null || isUiDead()) {
+                return;
+            }
+            if (mDownloadProgress == null || mDownloadStatus == null) {
+                return;
+            }
+            if (total > 0) {
+                int pct = (int) Math.min(100L, done * 100L / total);
+                mDownloadProgress.setIndeterminate(false);
+                mDownloadProgress.setProgress(pct);
+                mDownloadStatus.setText(speed > 0
+                        ? getString(R.string.file_browser_download_progress_speed, pct,
+                        formatSize(done), formatSize(total), formatSize(speed) + "/s")
+                        : getString(R.string.file_browser_download_progress, pct,
+                        formatSize(done), formatSize(total)));
+            } else {
+                // 服务器没给大小：只能显示已下载字节数
+                mDownloadProgress.setIndeterminate(true);
+                mDownloadStatus.setText(getString(R.string.file_browser_download_unknown_size,
+                        formatSize(done), speed > 0 ? formatSize(speed) + "/s" : "…"));
+            }
+        });
+    }
+
+    /** 显示下载进度对话框 */
+    private void showDownloadDialog(FileItem file) {
+        dismissDownloadDialog();
+        View view = getLayoutInflater().inflate(R.layout.dialog_download, null, false);
+        mDownloadTitle = view.findViewById(R.id.dl_title);
+        mDownloadProgress = view.findViewById(R.id.dl_progress);
+        mDownloadStatus = view.findViewById(R.id.dl_status);
+        mDownloadTitle.setText(file.name);
+        if (file.size > 0) {
+            mDownloadProgress.setIndeterminate(false);
+            mDownloadProgress.setProgress(0);
+            mDownloadStatus.setText(getString(R.string.file_browser_download_progress, 0,
+                    formatSize(0), formatSize(file.size)));
+        } else {
+            mDownloadProgress.setIndeterminate(true);
+            mDownloadStatus.setText(getString(R.string.file_browser_download_unknown_size,
+                    formatSize(0), "…"));
+        }
+        mDownloadDialog = new AlertDialog.Builder(this)
+                .setTitle(R.string.file_browser_download_progress_title)
+                .setView(view)
+                .setNegativeButton(android.R.string.cancel, (d, w) -> mDownloadCancelled = true)
+                .setCancelable(true)
+                .create();
+        mDownloadDialog.setOnCancelListener(d -> mDownloadCancelled = true);
+        mDownloadDialog.setOnDismissListener(d -> {
+            mDownloadDialog = null;
+            mDownloadProgress = null;
+            mDownloadStatus = null;
+            mDownloadTitle = null;
+        });
+        mDownloadDialog.show();
+    }
+
+    /** 关闭下载进度对话框 */
+    private void dismissDownloadDialog() {
+        if (mDownloadDialog != null) {
+            mDownloadDialog.dismiss();
+            mDownloadDialog = null;
+        }
+        mDownloadProgress = null;
+        mDownloadStatus = null;
+        mDownloadTitle = null;
     }
 
     /** 存储入口左滑移除（仅根目录的存储列表可滑，文件列表不可滑） */
