@@ -1,5 +1,5 @@
 #include "FileMsgServer.h"
-#include "../socket/FileMsgSocket.h"
+#include "../scadup/src/transfer/FileMsgSocket.h"
 
 #include <iostream>
 #include <fstream>

@@ -194,18 +194,6 @@ void KcpSocket::notifyRecv(const char* data, int len, const char* peerIp, int pe
     }
 }
 
-int KcpSocket::send(const char* data, int len)
-{
-    if (!m_running || data == nullptr || len <= 0) {
-        return -1;
-    }
-    std::lock_guard<std::mutex> lock(m_lock);
-    if (m_kcpMsg.pkcp == nullptr) {
-        return -2;
-    }
-    return ikcp_send(m_kcpMsg.pkcp, data, len);
-}
-
 int KcpSocket::sendEcho(const char* payload, int len)
 {
     if (!m_running || payload == nullptr || len <= 0) {
@@ -260,12 +248,6 @@ int KcpSocket::sendMsgTo(const char* ip, int port, const char* data, int len)
 unsigned int KcpSocket::lastSn() const
 {
     return m_sn;
-}
-
-int KcpSocket::peerCount() const
-{
-    std::lock_guard<std::mutex> lock(m_lock);
-    return (int)m_peers.size();
 }
 
 void KcpSocket::startClient()

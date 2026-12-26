@@ -14,13 +14,6 @@
 constexpr const int KILO = 1000;
 constexpr const int TIME_LANG = 24;
 
-TimeStamp *TimeStamp::m_Instance = nullptr;
-
-TimeStamp *TimeStamp::get()
-{
-    return m_Instance;
-}
-
 unsigned long long TimeStamp::BootTime()
 {
     constexpr const int MILLION = 1000000;

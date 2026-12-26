@@ -73,7 +73,6 @@ public:
     void startClient();
     void startServer();
     /** 发一条消息：只进发送队列，真正发出去由循环里的 ikcp_update 完成（可在任意线程调用） */
-    int send(const char* data, int len);
     /**
      * 服务端：按对端地址发一条消息（没打过交道的地址会自动建一份会话）；
      * 客户端忽略地址，发给自己那唯一一份会话。
@@ -91,7 +90,6 @@ public:
     void stop();
     void destroy();
     /** 服务端当前还活着的对端数（客户端恒为 1） */
-    int peerCount() const;
 
 private:
     /** 客户端 / 服务端共用的 KCP 状态机循环：update → input → recv */

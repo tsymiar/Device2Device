@@ -42,11 +42,6 @@ void UdpSocket::setPort(int port)
     m_port = port;
 }
 
-int UdpSocket::port() const
-{
-    return m_port;
-}
-
 void UdpSocket::enableBroadcast(bool on)
 {
     m_broadcast = on;
@@ -63,19 +58,9 @@ void UdpSocket::setRecvTimeoutMs(int ms)
     m_recvTimeoutMs = ms;
 }
 
-bool UdpSocket::isOpen() const
-{
-    return m_socket >= 0;
-}
-
 void UdpSocket::stop()
 {
     m_flag = true;
-}
-
-void UdpSocket::restart()
-{
-    m_flag = false;
 }
 
 void UdpSocket::closeSocket()

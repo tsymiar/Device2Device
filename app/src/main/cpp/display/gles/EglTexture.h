@@ -25,6 +25,7 @@ const GLfloat g_TexCoord[] = {
         1.0f, 1.0f,
 };
 
+/** YUV 三通道在纹理数组里的下标 */
 enum TextureIndex {
     Y = 0,
     U = 1,

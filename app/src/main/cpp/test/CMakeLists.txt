@@ -4,28 +4,36 @@ project(test)
 # ---- FileMsg server (--server 只起服务；默认跑单进程集成测试) ----
 add_executable(FileMsgServer
     FileMsgServer.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/../socket/FileMsgSocket.cpp
 )
 
 target_include_directories(FileMsgServer PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/..
     ${CMAKE_CURRENT_SOURCE_DIR}/../socket
+    ${CMAKE_CURRENT_SOURCE_DIR}/../scadup/src
 )
+
+if(TARGET scadup)
+    target_link_libraries(FileMsgServer scadup)
+endif()
 
 set_property(TARGET FileMsgServer PROPERTY CXX_STANDARD 11)
 
 # ---- FileMsg client (standalone CLI, 连一个已经在跑的 FileMsgServer) ----
 add_executable(FileMsgClient
     FileMsgClient.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/../socket/FileMsgSocket.cpp
 )
 
 target_include_directories(FileMsgClient PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/..
     ${CMAKE_CURRENT_SOURCE_DIR}/../socket
+    ${CMAKE_CURRENT_SOURCE_DIR}/../scadup/src
 )
+
+if(TARGET scadup)
+    target_link_libraries(FileMsgClient scadup)
+endif()
 
 set_property(TARGET FileMsgClient PROPERTY CXX_STANDARD 11)
 

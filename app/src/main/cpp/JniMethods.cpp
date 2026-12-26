@@ -22,7 +22,7 @@
 #include <message/Message.h>
 #include <socket/KcpSocket.h>
 #include <socket/TcpSocket.h>
-#include <socket/FileMsgSocket.h>
+#include <common/EndToEnd.h>
 #include <socket/LanMessenger.h>
 #include <display/gles/EglShader.h>
 #include <display/gles/EglTexture.h>
@@ -547,8 +547,8 @@ JNIEXPORT jlong JNICALL CPP_FUNC_TIME(getBootTimestamp)(JNIEnv*, jclass)
 
 static int g_msgLen = 6;
 static int g_udpPort = 8899;
-// 文件传输
-static FileMsgSocket* g_fileMsg = nullptr;
+// 文件传输：统一使用 scadup 的 FTF 引擎（libscadup.so），两端与 Mac/Transfer 共用协议
+static Scadup::EndToEnd* g_fileMsg = nullptr;
 // 只保护「取消调用」与「销毁引擎实例」的并发：postLocalFile 会持 g_fileTransMutex
 // 阻塞整段传输，取消绝不能等那把锁，否则分片边界永远等不到取消。
 static std::mutex g_fileTransMutex;
@@ -560,7 +560,7 @@ static std::mutex g_fileCancelMutex;
  * 这里只做毫秒级的 interrupt()（关监听 fd / 会话失效 / 置停止标志），慢活交后台线程。
  */
 static void releaseFileMsg() {
-    FileMsgSocket* old = nullptr;
+    Scadup::EndToEnd* old = nullptr;
         // 与 cancelFileTransfer() 共用这把锁：保证它不会在指针换出后还拿着旧对象
         // 调 cancelTransfer()，否则异步析构会踩到已释放内存。
     {
@@ -618,16 +618,22 @@ static std::string resolvePullPathFromJava(const std::string& name) {
     if (attached == 1) g_jniJVM->DetachCurrentThread();
     return result;
 }
-// 新建引擎时把缓存的落盘路径 / 退避开关一并套上，避免各处重复
-static FileMsgSocket* newFileMsg() {
-    FileMsgSocket* p = new FileMsgSocket();
-    p->setProgressCallback(FileMsgProgressCallback);
+static constexpr uint8_t FILE_EVT_NONE = Scadup::E2E_NONE;
+static void ensureFileEventPump();
+
+// 新建引擎时把缓存的落盘路径 / 拉取回退 / 退避开关一并套上，避免各处重复
+static Scadup::EndToEnd* newFileMsg()
+{
+    Scadup::EndToEnd* p = new Scadup::EndToEnd();
     p->setPullPathResolver(resolvePullPathFromJava);
     if (!g_fileSavePath.empty()) {
         p->setSavePath(g_fileSavePath);
     }
     p->setBackoffEnabled(g_fileBackoffEnabled.load());
     p->setDiscoveryEnabled(g_fileDiscoveryEnabled.load());
+    // 与 Mac/Transfer 默认发现端点一致：239.255.88.1:8801 组播 + 255.255.255.255 广播兜底
+    p->setDiscoveryEndpoint("239.255.88.1", 8801);
+    ensureFileEventPump();
     return p;
 }
 
@@ -1028,6 +1034,31 @@ void FileMsgProgressCallback(uint64_t current, uint64_t total, const std::string
     Message::instance().setMessage(msg, FILE_PROGRESS);
 }
 
+static std::once_flag g_fileEventPumpOnce;
+// scadup 的 EndToEnd 把进度/状态事件排进队列，这里起一条常驻泵线程按 30ms 抽干，
+// 复用 FileMsgProgressCallback 的限频与 "status|current|total|event" 格式推给 Java。
+static void ensureFileEventPump()
+{
+    std::call_once(g_fileEventPumpOnce, []() {
+        std::thread([]() {
+            for (;;) {
+                std::vector<Scadup::E2E_EventRecord> events;
+                {
+                    std::lock_guard<std::mutex> lock(g_fileCancelMutex);
+                    if (g_fileMsg != nullptr) events = g_fileMsg->drainEvents();
+                }
+                for (const auto& ev : events) {
+                    // Java 侧只认 0..7；E2E_ERROR(8) 归到 0，诊断文本仍在 status 里
+                    const uint8_t code = ev.event <= Scadup::E2E_SEND_START
+                        ? static_cast<uint8_t>(ev.event) : Scadup::E2E_NONE;
+                    FileMsgProgressCallback(ev.current, ev.total, ev.detail, code);
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(30));
+            }
+            }).detach();
+        });
+}
+
 JNIEXPORT jint JNICALL CPP_FUNC_NETWORK(startFileMsgServer)(JNIEnv*, jclass, jint port)
 {
     std::lock_guard<std::mutex> lock(g_fileTransMutex);
@@ -1036,7 +1067,7 @@ JNIEXPORT jint JNICALL CPP_FUNC_NETWORK(startFileMsgServer)(JNIEnv*, jclass, jin
         return 0;
     }
     g_fileMsg = newFileMsg();
-    int ret = g_fileMsg->startServer((unsigned short)port);
+    int ret = g_fileMsg->setup((uint16_t)port);
     if (ret < 0) {
         releaseFileMsg();
         return ret;
@@ -1053,7 +1084,7 @@ JNIEXPORT jint JNICALL CPP_FUNC_NETWORK(connectFileMsgServer)(JNIEnv* env, jclas
         releaseFileMsg();   // interrupt + 后台析构，不在调用线程等 disconnect
     }
     g_fileMsg = newFileMsg();
-    int ret = g_fileMsg->connectToServer(address, (unsigned short)port);
+    int ret = g_fileMsg->setup(address.c_str(), (uint16_t)port);
     if (ret < 0) {
         releaseFileMsg();
         return ret;
@@ -1080,7 +1111,7 @@ JNIEXPORT jint JNICALL CPP_FUNC_NETWORK(postLocalFile)(JNIEnv* env, jclass, jstr
         return -1;
     }
     int ret = g_fileMsg->postLocalFile(path);
-    if (ret == -2) {
+    if (ret == Scadup::E2E_ERR_CANCELLED) {
         Message::instance().setMessage("File send cancelled: " + path, MSG_STAT);
         return ret;
     }
@@ -1130,7 +1161,7 @@ JNIEXPORT jint JNICALL CPP_FUNC_NETWORK(requestFile)(JNIEnv* env, jclass, jstrin
     if (g_fileMsg == nullptr) {
         g_fileMsg = newFileMsg();
     }
-    return g_fileMsg->requestFile(address, (unsigned short)port, name);
+    return g_fileMsg->requestFile(address, (uint16_t)port, name);
 }
 
 JNIEXPORT void JNICALL CPP_FUNC_NETWORK(setFileSavePath)(JNIEnv* env, jclass, jstring path)
@@ -1171,12 +1202,12 @@ JNIEXPORT jboolean JNICALL CPP_FUNC_NETWORK(isFileMsgServerRunning)(JNIEnv*, jcl
 JNIEXPORT jint JNICALL CPP_FUNC_NETWORK(getFileMsgClientCount)(JNIEnv*, jclass)
 {
     std::lock_guard<std::mutex> lock(g_fileTransMutex);
-    return g_fileMsg != nullptr ? g_fileMsg->getClientCount() : 0;
+    return g_fileMsg != nullptr ? g_fileMsg->clientCount() : 0;
 }
 // ============ 文件传输的 LAN 自动发现 ============
 // 发现监听独占一个引擎：Connect / Stop Server 换出 g_fileMsg 时不会顺手销毁监听线程
-static FileMsgSocket* g_fileDiscoveryEngine = nullptr;
-static std::shared_ptr<std::atomic<bool>> g_fileDiscoveryToken;
+static Scadup::EndToEnd* g_fileDiscoveryEngine = nullptr;
+static bool g_fileDiscoveryStarted = false;
 static std::mutex g_fileDiscoveryMutex;
 static std::map<std::string, uint64_t> g_filePeers;   // "ip:port" -> 最近一次信标时间
 static std::string g_filePeersSnapshot;
@@ -1239,43 +1270,45 @@ JNIEXPORT jboolean JNICALL CPP_FUNC_NETWORK(isFileBroadcasting)(JNIEnv*, jclass)
 JNIEXPORT void JNICALL CPP_FUNC_NETWORK(startFileDiscovery)(JNIEnv*, jclass)
 {
     std::lock_guard<std::mutex> lock(g_fileDiscoveryMutex);
-    if (g_fileDiscoveryEngine != nullptr && g_fileDiscoveryToken) {
+    if (g_fileDiscoveryEngine != nullptr && g_fileDiscoveryStarted) {
         return;   // 已在监听
     }
     if (g_fileDiscoveryEngine == nullptr) {
-        g_fileDiscoveryEngine = new FileMsgSocket();
+        g_fileDiscoveryEngine = new Scadup::EndToEnd();
+        g_fileDiscoveryEngine->setDiscoveryEnabled(false);
+        g_fileDiscoveryEngine->setDiscoveryEndpoint("239.255.88.1", 8801);
+        g_fileDiscoveryEngine->setDiscoveryCallback(FilePeerDiscovered);
     }
     g_filePeers.clear();
     g_filePeersSnapshot = "NONE";
     Message::instance().setMessage("NONE", FILE_PEER);
 
-    g_fileDiscoveryToken = g_fileDiscoveryEngine->startDiscovery(FilePeerDiscovered);
-    if (!g_fileDiscoveryToken) {
-        LOGE("startFileDiscovery failed (udp port 8801)");
+    const int rc = g_fileDiscoveryEngine->startDiscovery();
+    if (rc != Scadup::E2E_OK) {
+        LOGE("startFileDiscovery failed (udp port 8801, rc=%d)", rc);
         delete g_fileDiscoveryEngine;   // 没有线程在跑，可直接删
         g_fileDiscoveryEngine = nullptr;
+        g_fileDiscoveryStarted = false;
         Message::instance().setMessage("LAN discovery failed to start (udp/8801)", MSG_STAT);
         return;
     }
-    LOGI("FileMsg LAN discovery listening on udp/%u",
-        (unsigned)FileMsgSocket::DISCOVERY_PORT);
+    g_fileDiscoveryStarted = true;
+    LOGI("FileMsg LAN discovery listening on udp/%u", 8801u);
 }
 
 JNIEXPORT void JNICALL CPP_FUNC_NETWORK(stopFileDiscovery)(JNIEnv*, jclass)
 {
-    FileMsgSocket* engine = nullptr;
-    std::shared_ptr<std::atomic<bool>> token;
+    Scadup::EndToEnd* engine = nullptr;
     {
         std::lock_guard<std::mutex> lock(g_fileDiscoveryMutex);
         engine = g_fileDiscoveryEngine;
-        token = g_fileDiscoveryToken;
         g_fileDiscoveryEngine = nullptr;
-        g_fileDiscoveryToken.reset();
+        g_fileDiscoveryStarted = false;
         g_filePeers.clear();
         g_filePeersSnapshot = "NONE";
     }
     if (engine != nullptr) {
-        engine->conceal(token);   // join 监听线程（最坏一个 500ms tick）
+        engine->cancelDiscovery();   // join 监听线程（最坏一个 500ms tick）
         delete engine;
     }
     Message::instance().setMessage("NONE", FILE_PEER);
@@ -1285,7 +1318,7 @@ JNIEXPORT void JNICALL CPP_FUNC_NETWORK(stopFileDiscovery)(JNIEnv*, jclass)
 JNIEXPORT jboolean JNICALL CPP_FUNC_NETWORK(isFileDiscoveryRunning)(JNIEnv*, jclass)
 {
     std::lock_guard<std::mutex> lock(g_fileDiscoveryMutex);
-    return (g_fileDiscoveryEngine != nullptr && g_fileDiscoveryToken) ? JNI_TRUE : JNI_FALSE;
+    return (g_fileDiscoveryEngine != nullptr && g_fileDiscoveryStarted) ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jstring JNICALL CPP_FUNC_NETWORK(getFileTransferProgress)(JNIEnv* env, jclass)

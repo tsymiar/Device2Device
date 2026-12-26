@@ -43,7 +43,6 @@ public:
 
     /** 收发的本机端口。改了端口要重新 open() 才生效 */
     void setPort(int port);
-    int port() const;
 
     /**
      * 建 socket 并绑到 m_port（INADDR_ANY），同时把 SO_REUSEADDR 设上。
@@ -51,7 +50,6 @@ public:
      */
     int open();
     void closeSocket();
-    bool isOpen() const;
 
     /**
      * 允许发广播。
@@ -67,8 +65,6 @@ public:
 
     /** 让循环停下来：Receiver() 会退出，receive() 直接返回 -1 */
     void stop();
-    /** 清掉 stop 标志，同一个对象可以再开一轮 */
-    void restart();
 
     /** 老接口：往构造时给的 ip:port 发一包（带 NetProtocol 头），发完即关 */
     int Sender(const char *, size_t);
