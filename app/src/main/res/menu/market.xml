@@ -6,4 +6,8 @@
         android:icon="@android:drawable/ic_menu_save"
         android:title="@string/market_save_image"
         app:showAsAction="ifRoom" />
+    <item
+        android:id="@+id/action_version"
+        android:title="@string/market_version"
+        app:showAsAction="always" />
 </menu>

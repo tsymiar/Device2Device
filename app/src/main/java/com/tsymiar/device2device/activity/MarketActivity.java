@@ -45,6 +45,7 @@ import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 
+import com.tsymiar.device2device.BuildConfig;
 import com.tsymiar.device2device.R;
 import com.tsymiar.device2device.market.Quote;
 import com.tsymiar.device2device.market.QuoteSource;
@@ -264,6 +265,12 @@ public class MarketActivity extends AppCompatActivity {
     @Override
     public boolean onCreateOptionsMenu(Menu menu) {
         getMenuInflater().inflate(R.menu.market, menu);
+        MenuItem versionItem = menu.findItem(R.id.action_version);
+        if (versionItem != null) {
+            String hash = BuildConfig.GIT_HASH;
+            versionItem.setTitle("v" + BuildConfig.VERSION_NAME + " · "
+                    + (hash.length() >= 8 ? hash.substring(0, 8) : hash));
+        }
         return true;
     }
 
@@ -271,6 +278,15 @@ public class MarketActivity extends AppCompatActivity {
     public boolean onOptionsItemSelected(MenuItem item) {
         if (item.getItemId() == R.id.action_save_chart) {
             saveChart();
+            return true;
+        }
+        if (item.getItemId() == R.id.action_version) {
+            new AlertDialog.Builder(this)
+                    .setTitle(R.string.market_version)
+                    .setMessage(getString(R.string.market_version_detail,
+                            BuildConfig.VERSION_NAME, BuildConfig.GIT_HASH))
+                    .setPositiveButton(android.R.string.ok, null)
+                    .show();
             return true;
         }
         return super.onOptionsItemSelected(item);
